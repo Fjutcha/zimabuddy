@@ -10,6 +10,8 @@ import sys
 import time
 from pathlib import Path
 
+import json
+
 import httpx
 import pytest
 
@@ -54,11 +56,15 @@ def env():
         procs.append(subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(port),
                                        "--log-level", "warning"], cwd=ROOT, env=e))
     for port in PORTS.values():
-        wait_for(lambda p=port: httpx.get(f"http://127.0.0.1:{p}/api/status").status_code == 200, msg="app up")
+        wait_for(lambda p=port: httpx.get(f"http://127.0.0.1:{p}/healthz").status_code == 200, msg="app up")
     # sample data on A
     (TMP / "a/data/Photos/2024/holiday-beach.jpg").write_bytes(b"JPEGDATA-secret-beach" * 20)
     (TMP / "a/data/Photos/family.png").write_bytes(b"PNG-family-secret" * 10)
-    yield {name: httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=20) for name, port in PORTS.items()}
+    clients = {name: httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=20) for name, port in PORTS.items()}
+    for c in clients.values():
+        r = c.post("/api/auth/setup", json={"password": "correct horse 1"})
+        assert r.status_code == 200, r.text
+    yield clients
     for p in procs:
         p.send_signal(signal.SIGINT)
     for p in procs:
@@ -200,6 +206,70 @@ def test_full_flow(env):
     assert "Photos" in names and "BuddyBackup" not in names
     # restores land in the visible app folder
     assert str(target).startswith(str(TMP / "a/data/BuddyBackup/Restored"))
+
+
+def test_security(env):
+    a = env["a"]
+    base = str(a.base_url)
+    anon = httpx.Client(base_url=base, timeout=10)
+    # everything but login/health/static needs a session
+    for path in ("/api/status", "/api/update", "/api/me/qr.svg", "/api/fs"):
+        assert anon.get(path).status_code == 401, path
+    assert anon.post("/api/kit", json={"passphrase": "x" * 12}).status_code == 401
+    assert anon.post("/api/update", files={"file": ("x.zip", b"x")}).status_code == 401
+    assert anon.get("/healthz").status_code == 200 and anon.get("/").status_code == 200
+    # a password can't be set twice
+    assert anon.post("/api/auth/setup", json={"password": "attacker-pass"}).status_code == 409
+    # cross-site requests are refused even with a valid session
+    r = a.post("/api/settings", json={"name": "x"}, headers={"Origin": "http://evil.example"})
+    assert r.status_code == 403
+    r = a.post("/api/settings", json={"name": "x"}, headers={"Sec-Fetch-Site": "cross-site"})
+    assert r.status_code == 403
+    # headers
+    h = a.get("/api/status").headers
+    assert "frame-ancestors 'none'" in h["content-security-policy"] and h["x-frame-options"] == "DENY"
+    assert h["cache-control"] == "no-store"
+    # cookie flags
+    r = anon.post("/api/auth/login", json={"password": "correct horse 1"})
+    sc = r.headers["set-cookie"].lower()
+    assert r.status_code == 200 and "httponly" in sc and "samesite=strict" in sc
+    # forged / tampered session
+    bad = httpx.Client(base_url=base, cookies={"bb_session": "9999999999.abc.def.0123"})
+    assert bad.get("/api/status").status_code == 401
+    # changing the password logs out old sessions
+    old = httpx.Client(base_url=base, cookies=dict(a.cookies))
+    assert old.get("/api/status").status_code == 200
+    r = a.post("/api/password", json={"current": "correct horse 1", "new": "new horse battery"})
+    assert r.status_code == 200
+    a.cookies.update(r.cookies)
+    assert old.get("/api/status").status_code == 401
+    assert a.get("/api/status").status_code == 200
+    # brute force is throttled
+    codes = [anon.post("/api/auth/login", json={"password": f"wrong{i}"}).status_code for i in range(7)]
+    assert 429 in codes, codes
+
+
+def test_ctl_untrusted(tmp_path, monkeypatch):
+    """A malicious buddy control file can't break quotas or paths."""
+    sys.path.insert(0, str(ROOT))
+    monkeypatch.setenv("BB_CONFIG_DIR", str(tmp_path / "cfg"))
+    import importlib
+    from app import config as cfg
+    importlib.reload(cfg)
+    from app import engine as eng_mod
+    importlib.reload(eng_mod)
+    class St:
+        def my_id(self):
+            return "AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA"
+    from app.state import State
+    e = eng_mod.Engine(State(tmp_path / "s.json"), St())
+    bid = "BBBBBBB-BBBBBBB-BBBBBBB-BBBBBBB-BBBBBBB-BBBBBBB-BBBBBBB-BBBBBBB"
+    d = e.ctl_path(bid); d.mkdir(parents=True)
+    (d / f"{bid}.json").write_text(json.dumps({"use_gb": "lots", "keep_days": 99999, "name": "<img src=x>" * 50,
+                                               "folders": {"bbdata-x": "../../etc"}, "store_status": "nope"}))
+    c = e.read_ctl(bid)
+    assert c["use_gb"] == 0 and c["keep_days"] == 365 and len(c["name"]) <= 60 and c["store_status"] == {}
+    assert e.safe_name(c["folders"]["bbdata-x"]) == "_.._etc"
 
 
 def test_kit_roundtrip():

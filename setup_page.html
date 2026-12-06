@@ -27,7 +27,11 @@ button:disabled{opacity:.5;cursor:default}
 <main>
   <h1>Buddy Backup</h1>
   <p id="intro"></p>
-  <div id="pick"><input type="file" id="f" accept=".zip"></div>
+  <div id="pick" style="display:flex;flex-direction:column;gap:10px">
+    <input type="file" id="f" accept=".zip">
+    <label style="display:flex;flex-direction:column;gap:6px;font-size:13px"><span id="codelbl"></span>
+      <input id="code" autocomplete="off" spellcheck="false" style="height:40px;padding:0 12px;border-radius:8px;border:1px solid #D9DDE3;font:500 15px ui-monospace,monospace;letter-spacing:2px;text-transform:uppercase"></label>
+  </div>
   <button id="b" type="button"></button>
   <div id="prog" class="hidden" style="display:flex;flex-direction:column;gap:12px">
     <div class="bar" id="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i id="fill"></i></div>
@@ -41,18 +45,20 @@ const T = de ? {
   intro: "Die automatische Installation von GitHub hat nicht geklappt. Lade das App-Paket (buddy-backup-x.y.z.zip) von der Release-Seite herunter und hier hoch.",
   setup: "Buddy Backup wird eingerichtet. Das dauert beim ersten Start ein paar Minuten.",
   install: "Installieren", choose: "Bitte zuerst die ZIP-Datei auswählen.",
+  code: "Setup-Code – steht in ZimaOS unter Dateien → AppData/buddy-backup/config/setup-code.txt",
   steps: ["App von GitHub laden", "Syncthing herunterladen", "Python-Pakete installieren", "App starten"], upload: "Paket hochladen",
   done: "Fertig – die App öffnet sich gleich.", error: "Fehler: "
 } : {
   intro: "The automatic installation from GitHub didn't work. Download the app package (buddy-backup-x.y.z.zip) from the releases page and upload it here.",
   setup: "Buddy Backup is being set up. The first start takes a few minutes.",
   install: "Install", choose: "Choose the ZIP file first.",
+  code: "Setup code – find it in ZimaOS Files → AppData/buddy-backup/config/setup-code.txt",
   steps: ["Download app from GitHub", "Download Syncthing", "Install Python packages", "Start the app"], upload: "Upload package",
   done: "Done – the app opens in a moment.", error: "Error: "
 };
 const STEP = { download: 0, upload: 0, syncthing: 1, packages: 2, starting: 3 };
 const $ = (id) => document.getElementById(id);
-$("intro").textContent = T.intro; $("b").textContent = T.install;
+$("intro").textContent = T.intro; $("b").textContent = T.install; $("codelbl").textContent = T.code;
 $("steps").innerHTML = T.steps.map((s) => `<li>${s}</li>`).join("");
 
 function show(step, pct, busy, detail) {
@@ -99,6 +105,7 @@ $("b").onclick = () => {
   $("b").disabled = true;
   const x = new XMLHttpRequest();
   x.open("POST", "/install");
+  x.setRequestHeader("X-Setup-Code", $("code").value.trim());
   x.upload.onprogress = (e) => { if (e.lengthComputable) show(0, 15 * e.loaded / e.total, false, `${Math.round(e.loaded / 1e6 * 10) / 10} / ${Math.round(e.total / 1e6 * 10) / 10} MB`); };
   x.onload = () => { if (x.status !== 200) return fail(x.responseText); $("pick").classList.add("hidden"); $("b").classList.add("hidden"); $("intro").textContent = T.setup; show(1, 15, true, ""); poll(); };
   x.onerror = () => fail("network");

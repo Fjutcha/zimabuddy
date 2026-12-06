@@ -11,6 +11,21 @@ PAGE = None  # the build inlines setup_page.html here
 if PAGE is None:
     PAGE = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "setup_page.html"), "rb").read()
 STATUS = {"step": "download", "pct": None, "detail": ""}
+CFG = os.environ.get("BB_CONFIG_DIR", "/config")
+CODE_FILE = os.path.join(CFG, "setup-code.txt")
+
+
+def setup_code():
+    # Uploading a package runs code, so the fallback upload needs a code only the
+    # NAS owner can read (ZimaOS Files: AppData/buddy-backup/config/setup-code.txt).
+    if not os.path.exists(CODE_FILE):
+        import secrets
+        os.makedirs(CFG, exist_ok=True)
+        fd = os.open(CODE_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write("".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8)) + "\n")
+    with open(CODE_FILE) as fh:
+        return fh.read().strip()
 
 
 def install(blob):
@@ -82,6 +97,7 @@ def auto_install():
         if isinstance(exc, urllib.error.HTTPError) and exc.code in (401, 403, 404):
             reason = "GitHub repository not accessible (private? set BB_GITHUB_TOKEN)"
         print("[bootstrap] automatic download failed:", reason, flush=True)
+        setup_code()
         STATUS.update(step="upload", pct=0, detail=reason)
 
 
@@ -91,7 +107,8 @@ class H(http.server.BaseHTTPRequestHandler):
             return True
         a = self.headers.get("Authorization", "")
         try:
-            good = a.startswith("Basic ") and base64.b64decode(a[6:]).decode().split(":", 1)[1] == PW
+            import hmac
+            good = a.startswith("Basic ") and hmac.compare_digest(base64.b64decode(a[6:]).decode().split(":", 1)[1], PW)
         except Exception:
             good = False
         if not good:
@@ -121,6 +138,10 @@ class H(http.server.BaseHTTPRequestHandler):
             return
         if STATUS["step"] != "upload":
             return self.reply(409, b"Installation is already running")
+        import hmac
+        if not hmac.compare_digest(self.headers.get("X-Setup-Code", "").strip().upper(), setup_code()):
+            time.sleep(2)
+            return self.reply(403, b"Wrong setup code - see AppData/buddy-backup/config/setup-code.txt")
         n = int(self.headers.get("Content-Length", "0"))
         if n <= 0 or n > 60 * 1024 * 1024:
             return self.reply(400, b"Missing or too large file")

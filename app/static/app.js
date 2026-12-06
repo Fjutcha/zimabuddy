@@ -19,6 +19,14 @@ const I18N = {
     add_title: "Add buddy", add_sub: "Swap Buddy IDs any way you like – messenger, email or QR code.",
     step1: "Exchange IDs", step2: "Buddy confirms", step3: "Set storage",
     your_id: "Your Buddy ID", your_id_hint: "Send this ID to your buddy. It contains no IP address – only your public key.",
+    login_title: "Log in", login_text: "Enter the password of this Buddy Backup.", password: "Password", login_btn: "Log in",
+    setup_title: "Protect Buddy Backup", setup_text: "Choose a password. It protects your keys, pairing and updates – everyone in your network could reach this page otherwise.",
+    password2: "Repeat password", setup_code: "Setup code", setup_code_hint: "For safety, setting the first password later than 30 minutes after installing needs the code from ZimaOS Files → {file}",
+    setup_btn: "Set password", logout: "Log out", change_pw: "Change password", current_pw: "Current password", new_pw: "New password (min. 8 characters)", pw_changed: "Password changed",
+    err_wrong_password: "Wrong password.", err_throttled: "Too many attempts – please wait a moment.", err_setup_code: "Wrong setup code.",
+    err_password_short: "Password too short (min. 8 characters).", err_already_set: "A password is already set – please log in.",
+    err_password_env: "The password is set in the compose file (BB_UI_PASSWORD) – change it there.", err_login: "Please log in again.", err_forbidden: "Request blocked.",
+    err_update_checksum: "The download is damaged (checksum mismatch).",
     upd_available: "Version {v} is available", upd_install: "Install now", upd_check: "Check now", upd_uptodate: "Up to date",
     upd_checked: "checked {ago}", upd_auto: "Install updates automatically", upd_auto_hint: "New versions from GitHub are installed on their own and the app restarts briefly.",
     upd_manual: "Manual update (ZIP file)", upd_downloading: "Downloading {v} · {done} / {total}", upd_source: "Updates from GitHub: {repo}", upd_notes: "What's new",
@@ -116,6 +124,14 @@ const I18N = {
     add_title: "Buddy hinzufügen", add_sub: "Tauscht eure Buddy-IDs aus – egal wie: Messenger, Mail oder QR-Code.",
     step1: "IDs austauschen", step2: "Buddy bestätigt", step3: "Speicher festlegen",
     your_id: "Deine Buddy-ID", your_id_hint: "Schick diese ID an deinen Buddy. Sie enthält keine IP-Adresse – nur deinen öffentlichen Schlüssel.",
+    login_title: "Anmelden", login_text: "Gib das Passwort dieses Buddy Backups ein.", password: "Passwort", login_btn: "Anmelden",
+    setup_title: "Buddy Backup absichern", setup_text: "Wähle ein Passwort. Es schützt deine Schlüssel, das Verbinden und die Updates – sonst könnte jeder in deinem Netzwerk diese Seite öffnen.",
+    password2: "Passwort wiederholen", setup_code: "Setup-Code", setup_code_hint: "Zur Sicherheit braucht das erste Passwort später als 30 Minuten nach der Installation den Code aus ZimaOS Dateien → {file}",
+    setup_btn: "Passwort festlegen", logout: "Abmelden", change_pw: "Passwort ändern", current_pw: "Aktuelles Passwort", new_pw: "Neues Passwort (mind. 8 Zeichen)", pw_changed: "Passwort geändert",
+    err_wrong_password: "Falsches Passwort.", err_throttled: "Zu viele Versuche – bitte kurz warten.", err_setup_code: "Falscher Setup-Code.",
+    err_password_short: "Passwort zu kurz (mind. 8 Zeichen).", err_already_set: "Es ist schon ein Passwort gesetzt – bitte anmelden.",
+    err_password_env: "Das Passwort steht in der Compose-Datei (BB_UI_PASSWORD) – bitte dort ändern.", err_login: "Bitte melde dich erneut an.", err_forbidden: "Anfrage blockiert.",
+    err_update_checksum: "Der Download ist beschädigt (Prüfsumme stimmt nicht).",
     upd_available: "Version {v} ist verfügbar", upd_install: "Jetzt installieren", upd_check: "Jetzt prüfen", upd_uptodate: "Aktuell",
     upd_checked: "geprüft {ago}", upd_auto: "Updates automatisch installieren", upd_auto_hint: "Neue Versionen von GitHub werden selbstständig installiert, die App startet dabei kurz neu.",
     upd_manual: "Manuelles Update (ZIP-Datei)", upd_downloading: "Lade {v} · {done} / {total}", upd_source: "Updates von GitHub: {repo}", upd_notes: "Was ist neu",
@@ -246,6 +262,7 @@ async function api(method, path, body) {
   if (!r.ok) {
     let err = "err_generic";
     if (ct.includes("json")) { const j = await r.json(); err = j.error || err; }
+    if (r.status === 401 && err === "err_login" && !path.startsWith("/api/auth")) { AUTH = null; checkAuth(); }
     throw new Error(err);
   }
   return ct.includes("json") ? r.json() : r;
@@ -276,6 +293,7 @@ function fail(e) { toast(t(e.message && e.message.startsWith("err_") ? e.message
 /* ----------------------------------------------------------------- state */
 let S = null;          // last /api/status
 let U = null;          // last /api/update
+let AUTH = null;       // /api/auth while logged out
 let modal = null;      // {type, ...}
 let picker = null;     // folder picker {buddy, rel, dirs, selected:Set}
 const draft = {};      // unsaved form values by key
@@ -646,6 +664,16 @@ function viewSettings() {
       <div class="muted small">${t("your_id")}</div><div class="devid mono small">${esc(S.me.id)}</div>
     </div>
   </section>
+  <section class="grid2">
+    <form class="box stack" data-form="password" style="gap:12px">
+      <div class="section-title"><div class="ic blue" style="width:32px;height:32px;border-radius:9px;display:grid;place-items:center">${icon("key", 16)}</div><h2>${t("change_pw")}</h2></div>
+      <label class="field">${t("current_pw")}<input type="password" name="current" required autocomplete="current-password"></label>
+      <label class="field">${t("new_pw")}<input type="password" name="new" required minlength="8" autocomplete="new-password"></label>
+      <label class="field">${t("password2")}<input type="password" name="new2" required minlength="8" autocomplete="new-password"></label>
+      <div class="row"><button class="btn primary" type="submit">${t("change_pw")}</button><span class="spacer"></span><button class="btn" type="button" data-action="logout">${t("logout")}</button></div>
+    </form>
+    <div></div>
+  </section>
   <section class="card stack" style="gap:12px">
     <div class="section-title"><div class="ic blue" style="width:32px;height:32px;border-radius:9px;display:grid;place-items:center">${icon("folder", 16)}</div><h2>${t("where_title")}</h2></div>
     <dl class="kv">
@@ -752,10 +780,37 @@ function viewModal() {
   return "";
 }
 
+/* ------------------------------------------------------------------ auth */
+function viewAuth() {
+  const a = AUTH;
+  const setup = !a.configured;
+  return `<div style="display:grid;place-items:center;min-height:60vh">
+    <form class="card stack enter-pop" data-form="${setup ? "auth-setup" : "auth-login"}" style="gap:14px;width:min(420px,100%);padding:28px">
+      <div class="section-title"><div class="ic blue" style="width:40px;height:40px;border-radius:11px;display:grid;place-items:center">${icon(setup ? "shield" : "key", 20)}</div><h1 style="font-size:20px">${t(setup ? "setup_title" : "login_title")}</h1></div>
+      <div class="muted small">${t(setup ? "setup_text" : "login_text")}</div>
+      <label class="field">${t(setup ? "new_pw" : "password")}<input type="password" name="password" required minlength="${setup ? 8 : 1}" autocomplete="${setup ? "new-password" : "current-password"}" autofocus></label>
+      ${setup ? `<label class="field">${t("password2")}<input type="password" name="password2" required minlength="8" autocomplete="new-password"></label>` : ""}
+      ${setup && a.needs_code ? `<label class="field">${t("setup_code")}<input type="text" name="code" required autocomplete="off" spellcheck="false" class="mono" style="text-transform:uppercase;letter-spacing:2px"></label><div class="muted small">${t("setup_code_hint", { file: esc(a.code_file) })}</div>` : ""}
+      <button class="btn primary" type="submit">${t(setup ? "setup_btn" : "login_btn")}</button>
+    </form></div>`;
+}
+
+async function checkAuth() {
+  try { AUTH = await (await fetch("/api/auth", { cache: "no-store" })).json(); } catch (e) { return; }
+  if (AUTH.authenticated) { AUTH = null; await refresh(true); loadUpdateInfo(); } else { S = null; render(true); }
+}
+
 /* ---------------------------------------------------------------- render */
 function render(force) {
   const a = document.activeElement;
   if (!force && a && ["INPUT", "SELECT", "TEXTAREA"].includes(a.tagName) && a.type !== "checkbox") return;
+  if (AUTH) {
+    renderChrome();
+    document.getElementById("nav").innerHTML = ""; document.getElementById("netpill").innerHTML = "";
+    document.getElementById("view").innerHTML = viewAuth();
+    document.getElementById("modal").innerHTML = "";
+    return;
+  }
   renderChrome();
   if (!S) { document.getElementById("view").innerHTML = ""; return; }
   const r = route();
@@ -765,11 +820,13 @@ function render(force) {
 }
 
 async function refresh(force) {
+  if (AUTH) return;
   try { S = await api("GET", "/api/status"); } catch (e) { S = S || null; }
   render(force);
 }
 
 async function loadUpdateInfo(force = true) {
+  if (AUTH) return;
   try { U = await api("GET", "/api/update"); } catch (e) { return; }
   let seen = null;
   try { seen = localStorage.getItem("bb-seen-version"); localStorage.setItem("bb-seen-version", U.version); } catch (e) {}
@@ -825,7 +882,15 @@ document.addEventListener("submit", async (e) => {
   e.preventDefault();
   const fd = new FormData(f);
   try {
-    if (kind === "add") {
+    if (kind === "auth-login") {
+      await api("POST", "/api/auth/login", { password: fd.get("password") }); AUTH = null; await refresh(true); loadUpdateInfo(); return;
+    } else if (kind === "auth-setup") {
+      if (fd.get("password") !== fd.get("password2")) return toast(t("mismatch"));
+      await api("POST", "/api/auth/setup", { password: fd.get("password"), code: fd.get("code") || "" }); AUTH = null; await refresh(true); loadUpdateInfo(); return;
+    } else if (kind === "password") {
+      if (fd.get("new") !== fd.get("new2")) return toast(t("mismatch"));
+      await api("POST", "/api/password", { current: fd.get("current"), new: fd.get("new") }); f.reset(); toast(t("pw_changed")); return;
+    } else if (kind === "add") {
       const r = await api("POST", "/api/buddies", { id: fd.get("id"), name: fd.get("name"), request_gb: +fd.get("request_gb") });
       delete draft.add_id; delete draft.add_name; delete draft.add_gb;
       await refresh(true); location.hash = "#/buddy/" + encodeURIComponent(r.id);
@@ -890,6 +955,7 @@ document.addEventListener("click", async (e) => {
       case "gh-check": U = { ...U, github: await api("POST", "/api/update/check") }; render(true); break;
       case "gh-install": { const old = U?.version; await api("POST", "/api/update/github"); await waitForRestart(old); break; }
       case "auto-update": await api("POST", "/api/settings", { auto_update: el.checked }); await loadUpdateInfo(); break;
+      case "logout": await api("POST", "/api/auth/logout"); AUTH = null; checkAuth(); break;
       case "reconnect": await api("POST", `/api/buddies/${encodeURIComponent(id)}/reconnect`); toast(t("retrying")); setTimeout(() => refresh(true), 2500); break;
       case "resume": if (!(await confirmBox(t("resume_q")))) break; await api("POST", `/api/sources/${encodeURIComponent(el.dataset.sid)}/resume`); await refresh(true); break;
     }
@@ -911,6 +977,6 @@ document.addEventListener("keydown", (e) => {
 });
 window.addEventListener("hashchange", () => { picker = null; render(true); window.scrollTo(0, 0); });
 
-refresh(true).then(loadUpdateInfo);
+checkAuth();
 setInterval(() => refresh(false), 3000);
 setInterval(() => { if (!modal) loadUpdateInfo(false); }, 60000);

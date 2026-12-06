@@ -24,6 +24,8 @@ GITHUB_TOKEN = os.environ.get("BB_GITHUB_TOKEN", "").strip()
 GITHUB_API = os.environ.get("BB_GITHUB_API", "https://api.github.com").rstrip("/")  # overridable for tests
 ASSET_RE = re.compile(r"^buddy-backup-(\d+\.\d+\.\d+[^/]*)\.zip$")
 MAX_ZIP = 60 * 1024 * 1024
+MAX_UNPACKED = 300 * 1024 * 1024
+MAX_FILES = 5000
 KEEP_RELEASES = 3
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+([.-][0-9A-Za-z.-]+)?$")
 
@@ -97,12 +99,21 @@ def latest_release() -> dict:
             "notes": manifest.get("notes", {}),
             "asset_url": zip_asset["url"],
             "size": zip_asset.get("size", 0),
+            "digest": zip_asset.get("digest") or "",
         }
     raise ReleaseError("err_update_github_none")
 
 
 def download_release(rel: dict, progress=None) -> bytes:
-    return gh_get(rel["asset_url"], accept="application/octet-stream", progress=progress, timeout=120)
+    blob = gh_get(rel["asset_url"], accept="application/octet-stream", progress=progress, timeout=120)
+    digest = rel.get("digest") or ""
+    if digest.startswith("sha256:"):
+        import hashlib
+        if hashlib.sha256(blob).hexdigest() != digest.split(":", 1)[1].lower():
+            raise ReleaseError("err_update_checksum")
+    if rel.get("size") and len(blob) != rel["size"]:
+        raise ReleaseError("err_update_checksum")
+    return blob
 
 
 def is_newer(candidate: str, current: str) -> bool:
@@ -156,6 +167,9 @@ def install_zip(blob: bytes) -> dict:
     except zipfile.BadZipFile as exc:
         raise ReleaseError("err_update_not_zip") from exc
     names = zf.namelist()
+    infos = zf.infolist()
+    if len(infos) > MAX_FILES or sum(i.file_size for i in infos) > MAX_UNPACKED:
+        raise ReleaseError("err_update_too_big")
     # allow one wrapping folder (e.g. buddy-backup-1.2.0/manifest.json)
     prefix = ""
     if "manifest.json" not in names:
@@ -181,6 +195,9 @@ def install_zip(blob: bytes) -> dict:
     for info in zf.infolist():
         if not info.filename.startswith(prefix) or info.is_dir():
             continue
+        if (info.external_attr >> 16) & 0o170000 == 0o120000:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise ReleaseError("err_update_bad_path")
         rel = info.filename[len(prefix):]
         target = (base / rel).resolve()
         if base not in target.parents:

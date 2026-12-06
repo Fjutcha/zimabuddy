@@ -1,5 +1,4 @@
 """Buddy Backup – web app and API."""
-import base64
 import io
 import logging
 import os
@@ -16,7 +15,7 @@ from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFil
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import config, kit, updater
+from . import auth, config, kit, updater
 from release import ReleaseError
 from .engine import Engine, UserError
 from .st import Syncthing, SyncthingError, SyncthingProcess, cert_paths
@@ -84,20 +83,116 @@ async def lifespan(_app):
 app = FastAPI(title="Buddy Backup", lifespan=lifespan, docs_url=None, redoc_url=None)
 
 
+PUBLIC = ("/healthz", "/api/auth", "/static/")
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+       "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+
+
+def _same_origin(request: Request) -> bool:
+    """Reject state-changing requests coming from other websites (CSRF, DNS rebinding)."""
+    if request.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
+        return False
+    origin = request.headers.get("origin")
+    if origin:
+        host = request.headers.get("host", "")
+        return origin.split("://", 1)[-1] == host
+    return True
+
+
 @app.middleware("http")
-async def basic_auth(request: Request, call_next):
-    if config.UI_PASSWORD:
-        header = request.headers.get("authorization", "")
-        ok = False
-        if header.startswith("Basic "):
-            try:
-                _user, _, pw = base64.b64decode(header[6:]).decode().partition(":")
-                ok = secrets.compare_digest(pw, config.UI_PASSWORD)
-            except Exception:
-                ok = False
+async def security(request: Request, call_next):
+    path = request.url.path
+    if request.method not in ("GET", "HEAD", "OPTIONS") and not _same_origin(request):
+        return JSONResponse({"error": "err_forbidden"}, status_code=403)
+    public = path == "/" or any(path == p or path.startswith(p) for p in PUBLIC)
+    if not public and not auth.valid_session(request.cookies.get(auth.COOKIE, "")):
+        return JSONResponse({"error": "err_login"}, status_code=401)
+    response = await call_next(request)
+    h = response.headers
+    h["Content-Security-Policy"] = CSP
+    h["X-Content-Type-Options"] = "nosniff"
+    h["X-Frame-Options"] = "DENY"
+    h["Referrer-Policy"] = "no-referrer"
+    h["Cross-Origin-Opener-Policy"] = "same-origin"
+    if path.startswith("/api/"):
+        h["Cache-Control"] = "no-store"
+    return response
+
+
+def _client(request: Request) -> str:
+    return request.client.host if request.client else "?"
+
+
+def _login_response(body: dict) -> JSONResponse:
+    resp = JSONResponse(body)
+    resp.set_cookie(auth.COOKIE, auth.make_session(), max_age=auth.SESSION_DAYS * 86400,
+                    httponly=True, samesite="strict", path="/")
+    return resp
+
+
+@app.get("/api/auth")
+def auth_status(request: Request):
+    return {"configured": auth.configured(), "from_env": auth.from_env(),
+            "authenticated": auth.valid_session(request.cookies.get(auth.COOKIE, "")),
+            "needs_code": not auth.configured() and auth.setup_needs_code(),
+            "code_file": "/DATA/AppData/buddy-backup/config/setup-code.txt"}
+
+
+@app.post("/api/auth/setup")
+def auth_setup(request: Request, body: dict = Body(...)):
+    if auth.configured():
+        return JSONResponse({"error": "err_already_set"}, status_code=409)
+    ip = _client(request)
+    if auth.throttled(ip):
+        return JSONResponse({"error": "err_throttled"}, status_code=429)
+    if auth.setup_needs_code():
+        ok = secrets.compare_digest(str(body.get("code", "")).strip().upper(), auth.setup_code())
+        auth.register_attempt(ip, ok)
         if not ok:
-            return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="Buddy Backup"'})
-    return await call_next(request)
+            return JSONResponse({"error": "err_setup_code"}, status_code=403)
+    try:
+        auth.set_password(str(body.get("password", "")))
+    except ValueError as exc:
+        raise UserError(str(exc)) from exc
+    return _login_response({"ok": True})
+
+
+@app.post("/api/auth/login")
+def auth_login(request: Request, body: dict = Body(...)):
+    ip = _client(request)
+    wait = auth.throttled(ip)
+    if wait:
+        return JSONResponse({"error": "err_throttled", "wait": int(wait) + 1}, status_code=429)
+    ok = auth.check_password(str(body.get("password", "")))
+    auth.register_attempt(ip, ok)
+    if not ok:
+        return JSONResponse({"error": "err_wrong_password"}, status_code=401)
+    return _login_response({"ok": True})
+
+
+@app.post("/api/auth/logout")
+def auth_logout():
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(auth.COOKIE, path="/")
+    return resp
+
+
+@app.post("/api/password")
+def change_password(request: Request, body: dict = Body(...)):
+    if auth.from_env():
+        raise UserError("err_password_env")
+    ip = _client(request)
+    if auth.throttled(ip):
+        return JSONResponse({"error": "err_throttled"}, status_code=429)
+    ok = auth.check_password(str(body.get("current", "")))
+    auth.register_attempt(ip, ok)
+    if not ok:
+        return JSONResponse({"error": "err_wrong_password"}, status_code=401)
+    try:
+        auth.set_password(str(body.get("new", "")))
+    except ValueError as exc:
+        raise UserError(str(exc)) from exc
+    return _login_response({"ok": True})
 
 
 @app.exception_handler(UserError)
@@ -266,7 +361,10 @@ async def import_kit(passphrase: str = Form(...), file: UploadFile = File(...)):
         content = kit.open_kit(passphrase, blob)
     except ValueError as exc:
         raise UserError(f"err_{exc}") from exc
-    restored = content["state"]
+    restored = content.get("state")
+    if not isinstance(restored, dict) or not isinstance(restored.get("settings"), dict) \
+            or not isinstance(content.get("cert"), str) or not isinstance(content.get("key"), str):
+        raise UserError("err_kit_invalid")
     restored["settings"]["safe_mode"] = True
     for src in restored.get("sources", {}).values():
         src["paused"] = True

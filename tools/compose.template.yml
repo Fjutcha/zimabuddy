@@ -9,6 +9,16 @@ services:
     container_name: buddy-backup
     restart: unless-stopped
     init: true
+    # least privilege: no privilege escalation, only the capabilities needed to read/write your files
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - FSETID
     stop_grace_period: 30s
     ports:
       - "8742:8742"

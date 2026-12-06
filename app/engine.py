@@ -160,13 +160,48 @@ class Engine:
 
     # ---------------------------------------------------------------- ctl
     def read_ctl(self, buddy_id: str) -> dict:
+        """The buddy's control file. It is written by the other NAS, so every
+        field is treated as untrusted: size-limited, type-checked, clamped."""
         f = self.ctl_path(buddy_id) / f"{buddy_id}.json"
         try:
+            if f.stat().st_size > 256 * 1024:
+                return {}
             with open(f, "r", encoding="utf-8") as fh:
                 data = json.load(fh)
-            return data if isinstance(data, dict) else {}
         except (OSError, ValueError):
             return {}
+        if not isinstance(data, dict):
+            return {}
+
+        def num(key, lo=0, hi=10 ** 7):
+            try:
+                return min(hi, max(lo, int(data.get(key) or 0)))
+            except (TypeError, ValueError):
+                return 0
+
+        def text(value, n=200):
+            return str(value)[:n] if isinstance(value, (str, int, float)) else ""
+
+        folders = data.get("folders") if isinstance(data.get("folders"), dict) else {}
+        store_status = data.get("store_status") if isinstance(data.get("store_status"), dict) else {}
+        clean_status = {}
+        for fid, st in list(store_status.items())[:200]:
+            if isinstance(st, dict):
+                errs = st.get("errors") if isinstance(st.get("errors"), list) else []
+                clean_status[text(fid, 80)] = {"state": text(st.get("state"), 40), "error": text(st.get("error")),
+                                               "errors": [text(e) for e in errs[:3]],
+                                               "error_count": min(10 ** 6, max(0, st["error_count"]))
+                                               if isinstance(st.get("error_count"), int) else 0}
+        return {
+            "app": text(data.get("app"), 40), "version": text(data.get("version"), 40), "name": text(data.get("name"), 60),
+            "grant_gb": num("grant_gb"), "request_gb": num("request_gb"), "use_gb": num("use_gb"),
+            "keep_days": num("keep_days", 0, 365), "usage_bytes": num("usage_bytes", 0, 10 ** 16),
+            "wants_backup": data.get("wants_backup") is True, "over_quota": data.get("over_quota") is True,
+            "paused_no_grant": data.get("paused_no_grant") is True,
+            "folders": {text(k, 80): text(v, 80) for k, v in list(folders.items())[:200]},
+            "store_status": clean_status,
+            "updated_at": num("updated_at", 0, 10 ** 11),
+        }
 
     def write_ctl(self, buddy_id: str):
         b = self.state.buddies[buddy_id]
@@ -342,7 +377,10 @@ class Engine:
             self.state.save()
         self.reconcile()
         if delete_their_data:
-            shutil.rmtree(root, ignore_errors=True)
+            base = Path(config.STORE_DIR).resolve()
+            target = root.resolve()
+            if base in target.parents:  # never delete anything outside the buddy store
+                shutil.rmtree(target, ignore_errors=True)
         shutil.rmtree(self.ctl_path(device_id), ignore_errors=True)
         if b:
             self.state.log("buddy_removed", name=b["name"])
@@ -630,7 +668,7 @@ class Engine:
             their = self.read_ctl(bid)
             cap_gb = b["grant_gb"]
             if their.get("use_gb"):
-                cap_gb = min(cap_gb, int(their["use_gb"]))
+                cap_gb = min(cap_gb, their["use_gb"])
             cap = cap_gb * GB
             paused = b["quota_paused"]
             if cap <= 0 or used > cap:
