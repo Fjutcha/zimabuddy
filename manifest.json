@@ -1,21 +1,20 @@
 {
   "app": "buddy-backup",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "date": "2026-12-06",
   "notes": {
     "en": [
-      "Your buddies' data is now visible in your files: /DATA/BuddyBackup/Stored for buddies/<Buddy> (<ID>)/<Folder> – encrypted, with a README saying whose data it is",
-      "Existing data is moved there automatically, nothing is downloaded again",
-      "Restores now go to /DATA/BuddyBackup/Restored",
-      "Settings: 'Where things are stored' and a switch whether your buddies see your folder names",
-      "Buddy page shows where their data is stored and how big each folder is"
+      "Updates straight from GitHub: the app checks for new releases, shows what's new and installs with one click (or automatically, if you switch that on)",
+      "Download progress while an update is fetched",
+      "New installs fetch the app from GitHub by themselves – no ZIP upload needed anymore",
+      "App icon in the ZimaOS dashboard"
     ],
     "de": [
-      "Die Daten deiner Buddies sind jetzt in deinen Dateien sichtbar: /DATA/BuddyBackup/Stored for buddies/<Buddy> (<ID>)/<Ordner> – verschlüsselt, mit README, wessen Daten das sind",
-      "Vorhandene Daten werden automatisch dorthin verschoben, nichts wird neu übertragen",
-      "Wiederherstellungen landen jetzt in /DATA/BuddyBackup/Restored",
-      "Einstellungen: 'Wo liegt was?' und ein Schalter, ob deine Buddies deine Ordnernamen sehen",
-      "Die Buddy-Seite zeigt, wo seine Daten liegen und wie groß jeder Ordner ist"
+      "Updates direkt von GitHub: die App sucht nach neuen Releases, zeigt die Neuerungen und installiert mit einem Klick (oder automatisch, wenn du das einschaltest)",
+      "Fortschrittsanzeige beim Herunterladen eines Updates",
+      "Neuinstallationen holen sich die App selbst von GitHub – kein ZIP-Upload mehr nötig",
+      "App-Icon im ZimaOS-Dashboard"
     ]
-  }
+  },
+  "repo": "Fjutcha/zimabuddy"
 }

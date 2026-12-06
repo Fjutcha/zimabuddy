@@ -19,7 +19,7 @@ button:disabled{opacity:.5;cursor:default}
 .steps li::before{content:"○";display:inline-block;width:22px;color:#C9CED6}
 .steps li.on{color:#1F2329;font-weight:500}.steps li.on::before{content:"●";color:#2F6FED}
 .steps li.ok::before{content:"✓";color:#12A16B}
-.err{color:#C4312B}.hidden{display:none}
+.err{color:#C4312B}.hidden{display:none!important}
 @media(prefers-color-scheme:dark){body{background:#0B1018;color:#E8EAED}main{background:#1B1F26}p,.steps{color:#A0A7B1}.bar{background:#2E343D}.steps li.on{color:#E8EAED}.err{color:#FF8A8A}}
 </style>
 </head>
@@ -38,19 +38,19 @@ button:disabled{opacity:.5;cursor:default}
 <script>
 const de = (navigator.language || "").startsWith("de");
 const T = de ? {
-  intro: "Lade das App-Paket (buddy-backup-x.y.z.zip) hoch, um die Installation abzuschliessen.",
+  intro: "Die automatische Installation von GitHub hat nicht geklappt. Lade das App-Paket (buddy-backup-x.y.z.zip) von der Release-Seite herunter und hier hoch.",
   setup: "Buddy Backup wird eingerichtet. Das dauert beim ersten Start ein paar Minuten.",
   install: "Installieren", choose: "Bitte zuerst die ZIP-Datei auswählen.",
-  steps: ["Paket hochladen", "Syncthing herunterladen", "Python-Pakete installieren", "App starten"],
+  steps: ["App von GitHub laden", "Syncthing herunterladen", "Python-Pakete installieren", "App starten"], upload: "Paket hochladen",
   done: "Fertig – die App öffnet sich gleich.", error: "Fehler: "
 } : {
-  intro: "Upload the app package (buddy-backup-x.y.z.zip) to finish the installation.",
+  intro: "The automatic installation from GitHub didn't work. Download the app package (buddy-backup-x.y.z.zip) from the releases page and upload it here.",
   setup: "Buddy Backup is being set up. The first start takes a few minutes.",
   install: "Install", choose: "Choose the ZIP file first.",
-  steps: ["Upload package", "Download Syncthing", "Install Python packages", "Start the app"],
+  steps: ["Download app from GitHub", "Download Syncthing", "Install Python packages", "Start the app"], upload: "Upload package",
   done: "Done – the app opens in a moment.", error: "Error: "
 };
-const STEP = { upload: 0, syncthing: 1, packages: 2, starting: 3 };
+const STEP = { download: 0, upload: 0, syncthing: 1, packages: 2, starting: 3 };
 const $ = (id) => document.getElementById(id);
 $("intro").textContent = T.intro; $("b").textContent = T.install;
 $("steps").innerHTML = T.steps.map((s) => `<li>${s}</li>`).join("");
@@ -78,6 +78,7 @@ async function poll() {
       if (r.ok) {
         const s = await r.json();
         if (s.step === "error") { fail(s.detail || ""); }
+        else if (s.step === "upload") { uploadMode(s.detail); return; }
         else {
           const i = STEP[s.step] ?? 3;
           // overall bar: upload 0-15, syncthing 15-60, packages 60-90, starting 90-98
@@ -99,15 +100,22 @@ $("b").onclick = () => {
   const x = new XMLHttpRequest();
   x.open("POST", "/install");
   x.upload.onprogress = (e) => { if (e.lengthComputable) show(0, 15 * e.loaded / e.total, false, `${Math.round(e.loaded / 1e6 * 10) / 10} / ${Math.round(e.total / 1e6 * 10) / 10} MB`); };
-  x.onload = () => { if (x.status !== 200) return fail(x.responseText); $("pick").remove(); $("b").remove(); $("intro").textContent = T.setup; show(1, 15, true, ""); poll(); };
+  x.onload = () => { if (x.status !== 200) return fail(x.responseText); $("pick").classList.add("hidden"); $("b").classList.add("hidden"); $("intro").textContent = T.setup; show(1, 15, true, ""); poll(); };
   x.onerror = () => fail("network");
   x.send(f);
 };
 
-// Opened while the launcher is already setting up (page reload): skip the upload part.
+function uploadMode(reason) {
+  $("pick").classList.remove("hidden"); $("b").classList.remove("hidden"); $("b").disabled = false;
+  $("intro").textContent = T.intro;
+  $("steps").firstElementChild.textContent = T.upload;
+  if (reason) { $("prog").classList.remove("hidden"); $("detail").textContent = T.error + reason; $("detail").className = "err"; }
+}
+// Normally the app is fetched from GitHub on its own; the upload form is only the fallback.
+$("pick").classList.add("hidden"); $("b").classList.add("hidden"); $("intro").textContent = T.setup;
 fetch("/setup-status", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).then((s) => {
-  if (s && s.step && s.step !== "upload") { $("pick").remove(); $("b").remove(); $("intro").textContent = T.setup; poll(); }
-}).catch(() => {});
+  if (s && s.step === "upload") uploadMode(s.detail); else { show(0, 0, true, ""); poll(); }
+}).catch(() => poll());
 </script>
 </body>
 </html>

@@ -398,6 +398,8 @@ class Engine:
                     s[key] = max(0, int(fields[key]))
             if fields.get("share_folder_names") is not None:
                 s["share_folder_names"] = bool(fields["share_folder_names"])
+            if fields.get("auto_update") is not None:
+                s["auto_update"] = bool(fields["auto_update"])
             self.state.save()
         self.reconcile()
 

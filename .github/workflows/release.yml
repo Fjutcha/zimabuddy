@@ -1,0 +1,46 @@
+name: Release
+
+# Push a tag like v1.4.0 (matching "version" in manifest.json) to publish a release.
+# The app on every NAS finds it under Settings → Updates.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check version
+        run: |
+          v=$(python -c "import json;print(json.load(open('manifest.json'))['version'])")
+          if [ "v$v" != "${GITHUB_REF_NAME}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match manifest.json version $v" >&2
+            exit 1
+          fi
+
+      - name: Test
+        run: |
+          pip install -r requirements.txt pytest pyyaml
+          python -m pytest -q tests/
+
+      - name: Build package
+        run: python tools/build_release.py
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Buddy Backup ${{ github.ref_name }}
+          body_path: dist/RELEASE_NOTES.md
+          files: |
+            dist/buddy-backup-*.zip
+            dist/docker-compose.yml
+            dist/manifest.json

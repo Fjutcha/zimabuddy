@@ -38,6 +38,7 @@ class App:
         self.stop = threading.Event()
         self.wake = threading.Event()
         self.thread = None
+        self.github = None
 
     def boot(self):
         for d in (config.CONFIG_DIR, config.CTL_DIR, config.STORE_DIR, config.RESTORE_DIR):
@@ -51,6 +52,8 @@ class App:
         self.thread = threading.Thread(target=self.loop, daemon=True)
         self.thread.start()
         updater.clear_markers_later()
+        self.github = updater.GitHubUpdates(self.state, self.shutdown)
+        threading.Thread(target=self.github.loop, args=(self.stop,), daemon=True).start()
 
     def loop(self):
         while not self.stop.is_set():
@@ -233,7 +236,7 @@ def browse(path: str = ""):
 @app.post("/api/settings")
 def save_settings(body: dict = Body(...)):
     eng().save_settings(**{k: body.get(k) for k in ("name", "upload_limit_kbps", "download_limit_kbps",
-                                                    "share_folder_names") if k in body})
+                                                    "share_folder_names", "auto_update") if k in body})
     return {"ok": True}
 
 
@@ -290,7 +293,20 @@ async def import_kit(passphrase: str = Form(...), file: UploadFile = File(...)):
 # ---------------------------------------------------------------- updates
 @app.get("/api/update")
 def update_info():
-    return updater.info()
+    return {**updater.info(), "github": core.github.info() if core.github else None}
+
+
+@app.post("/api/update/check")
+def update_check():
+    return core.github.check()
+
+
+@app.post("/api/update/github")
+def update_from_github():
+    if not core.github.enabled():
+        raise ReleaseError("err_update_unmanaged")
+    core.github.install_in_background()
+    return {"ok": True}
 
 
 @app.post("/api/update")

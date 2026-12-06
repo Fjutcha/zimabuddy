@@ -39,22 +39,25 @@ Folder labels that travel to your buddy are neutral ("Buddy Backup ABC1234 9f3e"
 
 ## Install on ZimaOS (Custom Install)
 
-You need two files: `docker-compose.yml` and `buddy-backup-<version>.zip`.
+1. ZimaOS dashboard → **App Store → Custom Install → Import** and paste [`docker-compose.yml`](docker-compose.yml) (also attached to every release).
+2. Open `http://<your-zimaos>:8742`. On the first start the container downloads the newest release from GitHub, then Syncthing and the Python packages – a progress page shows each step. Takes a few minutes once.
+3. **Settings → Recovery kit:** download it and keep it somewhere safe (not on this NAS).
 
-1. ZimaOS dashboard → **App Store → Custom Install → Import**, paste `docker-compose.yml`, install.
-   The container uses the plain `python:3.12-slim` image – nothing to build.
-2. Open `http://<your-zimaos>:8742`. On the first start you see a small setup page: upload `buddy-backup-<version>.zip`.
-3. The first start downloads Syncthing (official release, SHA-256 checked) and the Python packages. This takes a few minutes once.
-4. **Settings → Recovery kit:** download it and keep it somewhere safe (not on this NAS). Without it, a dead NAS means your backups can't be decrypted.
+Private repository? Set `BB_GITHUB_TOKEN` in the compose file (a fine-grained token with read access to *Contents* of this repository). Without access, the setup page falls back to uploading `buddy-backup-<version>.zip` by hand. The app icon in the ZimaOS dashboard is loaded from this repository, so it only shows when the repository is public.
 
 ### Updates
 
-**Settings → Updates → Install update** and upload the new `buddy-backup-<version>.zip`. The app restarts and shows the patch notes. Buddies, keys and settings stay.
+The app looks for new GitHub releases every 6 hours (and on **Settings → Updates → Check now**). A new version shows up as a banner with its patch notes; **Install now** downloads it (with progress), the app restarts and shows what's new. Turn on **Install updates automatically** to skip the click.
 
 - The last three versions stay installed; **Switch to …** goes back to one of them.
-- If a new version crashes three times in a row right after the update, the launcher switches back to the previous version automatically.
+- If a new version crashes three times in a row right after the update, the launcher switches back to the previous version automatically (and doesn't auto-install that version again).
+- A ZIP can still be uploaded by hand under *Manual update*.
 
-Build a package from the source with `python tools/build_release.py` (version and patch notes come from `manifest.json`); it also writes the matching `dist/docker-compose.yml`.
+### Publishing a release
+
+1. Raise `version` and write the patch notes (`en` / `de`) in `manifest.json`.
+2. Commit, then tag and push: `git tag v1.4.0 && git push origin v1.4.0`.
+3. The **Release** GitHub Action runs the tests, builds `buddy-backup-<version>.zip`, `docker-compose.yml` and `manifest.json`, and publishes them as a release. Every NAS sees it at its next check.
 
 ### Volumes
 
@@ -92,6 +95,9 @@ Syncthing places a hidden `.stfolder` marker and a `.stignore` file in every fol
 | `BB_STORE_MIN_FREE_PERCENT` | `5` | Free space Syncthing always leaves on the disk with your buddies' data |
 | `BB_PORT` | `8742` | Web UI port inside the container |
 | `BB_APP_ROOT` | `/app` | Where releases, packages and the Syncthing binary live |
+| `BB_GITHUB_REPO` | `Fjutcha/zimabuddy` | Where updates come from (empty = no GitHub updates) |
+| `BB_GITHUB_TOKEN` | – | Only for a private repository: token with read access to its contents |
+| `BB_UPDATE_CHECK_HOURS` | `6` | How often to look for updates |
 
 The web UI (including the setup page and the updater) has no login by default. Keep port 8742 inside your LAN, or set `BB_UI_PASSWORD`.
 
@@ -128,6 +134,7 @@ launcher.py      downloads Syncthing, installs packages, runs + restarts the app
 release.py       installs / switches release ZIPs
 manifest.json    version and patch notes
 tools/           compose template and release builder
+.github/         release workflow (tag v* → GitHub release)
 app/main.py      FastAPI app, API routes, background loop
 app/updater.py   in-app updates
 app/engine.py    pairing, quotas, folder sync config, restore, status

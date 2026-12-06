@@ -33,11 +33,23 @@ def main():
     encoded = base64.b64encode(boot.encode()).decode()
     indented = f'        import base64; exec(compile(base64.b64decode("{encoded}"), "bootstrap", "exec"))'
     compose = (ROOT / "tools" / "compose.template.yml").read_text()
-    compose = compose.replace("__BOOTSTRAP__", indented).replace("__VERSION__", version)
+    repo = manifest.get("repo", "Fjutcha/zimabuddy")
+    compose = compose.replace("__BOOTSTRAP__", indented).replace("__VERSION__", version).replace("__REPO__", repo)
     bad = [c for c in "<>$" if c in compose]
     if bad:
         raise SystemExit(f"docker-compose.yml must not contain {bad} (ZimaOS placeholders / compose interpolation)")
     (DIST / "docker-compose.yml").write_text(compose)
+    # the compose file also lives in the repository root, so it can be copied from GitHub
+    (ROOT / "docker-compose.yml").write_text(compose)
+    (DIST / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False))
+    lines = [f"## Buddy Backup {version}", ""]
+    for lang, title in (("en", "What's new"), ("de", "Neu")):
+        if manifest.get("notes", {}).get(lang):
+            lines += [f"### {title}", *[f"- {n}" for n in manifest["notes"][lang]], ""]
+    lines += ["### Install / Installation",
+              "ZimaOS → App Store → Custom Install → Import `docker-compose.yml`. "
+              "The app downloads itself from this release. Existing installs update from Settings → Updates.", ""]
+    (DIST / "RELEASE_NOTES.md").write_text("\n".join(lines))
     print(out)
     print(DIST / "docker-compose.yml")
 

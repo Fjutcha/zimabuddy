@@ -13,10 +13,16 @@ import os
 import re
 import shutil
 import time
+import urllib.error
+import urllib.request
 import zipfile
 from pathlib import Path
 
 APP_ROOT = Path(os.environ.get("BB_APP_ROOT", "/app"))
+GITHUB_REPO = os.environ.get("BB_GITHUB_REPO", "Fjutcha/zimabuddy").strip()
+GITHUB_TOKEN = os.environ.get("BB_GITHUB_TOKEN", "").strip()
+GITHUB_API = os.environ.get("BB_GITHUB_API", "https://api.github.com").rstrip("/")  # overridable for tests
+ASSET_RE = re.compile(r"^buddy-backup-(\d+\.\d+\.\d+[^/]*)\.zip$")
 MAX_ZIP = 60 * 1024 * 1024
 KEEP_RELEASES = 3
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+([.-][0-9A-Za-z.-]+)?$")
@@ -26,6 +32,87 @@ class ReleaseError(ValueError):
     pass
 
 
+# ------------------------------------------------------------------ GitHub
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def gh_get(url: str, accept: str = "application/vnd.github+json", progress=None, timeout: int = 60) -> bytes:
+    """GET from GitHub. The token is only sent to api.github.com, never to the
+    storage host a download redirects to."""
+    headers = {"Accept": accept, "User-Agent": "buddy-backup-updater", "X-GitHub-Api-Version": "2022-11-28"}
+    if GITHUB_TOKEN and url.startswith(GITHUB_API + "/"):
+        headers["Authorization"] = f"Bearer {GITHUB_TOKEN}"
+    opener = urllib.request.build_opener(_NoRedirect)
+    try:
+        resp = opener.open(urllib.request.Request(url, headers=headers), timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        if exc.code in (301, 302, 303, 307, 308) and exc.headers.get("Location"):
+            resp = urllib.request.urlopen(urllib.request.Request(
+                exc.headers["Location"], headers={"User-Agent": "buddy-backup-updater"}), timeout=timeout)
+        elif exc.code in (401, 403, 404):
+            raise ReleaseError("err_update_github_access") from exc
+        else:
+            raise ReleaseError(f"err_update_github_http_{exc.code}") from exc
+    total = int(resp.headers.get("Content-Length") or 0)
+    buf = io.BytesIO()
+    while True:
+        chunk = resp.read(256 * 1024)
+        if not chunk:
+            break
+        buf.write(chunk)
+        if buf.tell() > MAX_ZIP:
+            raise ReleaseError("err_update_too_big")
+        if progress:
+            progress(buf.tell(), total)
+    return buf.getvalue()
+
+
+def latest_release() -> dict:
+    """Newest published release with a buddy-backup-x.y.z.zip asset."""
+    if not GITHUB_REPO:
+        raise ReleaseError("err_update_github_off")
+    data = json.loads(gh_get(f"{GITHUB_API}/repos/{GITHUB_REPO}/releases?per_page=10"))
+    for rel in data:
+        if rel.get("draft") or rel.get("prerelease"):
+            continue
+        assets = {a["name"]: a for a in rel.get("assets", [])}
+        zip_asset = next((a for n, a in assets.items() if ASSET_RE.match(n)), None)
+        if not zip_asset:
+            continue
+        manifest = {}
+        if "manifest.json" in assets:
+            try:
+                manifest = json.loads(gh_get(assets["manifest.json"]["url"], accept="application/octet-stream"))
+            except (ReleaseError, ValueError, OSError):
+                manifest = {}
+        return {
+            "version": ASSET_RE.match(zip_asset["name"]).group(1),
+            "tag": rel.get("tag_name", ""),
+            "name": rel.get("name") or rel.get("tag_name", ""),
+            "published_at": rel.get("published_at", ""),
+            "html_url": rel.get("html_url", ""),
+            "body": rel.get("body") or "",
+            "notes": manifest.get("notes", {}),
+            "asset_url": zip_asset["url"],
+            "size": zip_asset.get("size", 0),
+        }
+    raise ReleaseError("err_update_github_none")
+
+
+def download_release(rel: dict, progress=None) -> bytes:
+    return gh_get(rel["asset_url"], accept="application/octet-stream", progress=progress, timeout=120)
+
+
+def is_newer(candidate: str, current: str) -> bool:
+    try:
+        return _version_key(candidate) > _version_key(current or "0.0.0")
+    except TypeError:
+        return candidate != current
+
+
+# ---------------------------------------------------------------- releases
 def releases_dir() -> Path:
     return APP_ROOT / "releases"
 

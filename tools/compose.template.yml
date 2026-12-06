@@ -1,5 +1,6 @@
-# Buddy Backup __VERSION__ – paste this into ZimaOS: App Store → Custom Install → Import (Docker Compose)
-# After the container starts, open http://YOUR-ZIMAOS-IP:8742 and upload buddy-backup-__VERSION__.zip once.
+# Buddy Backup – paste this into ZimaOS: App Store → Custom Install → Import (Docker Compose).
+# On the first start the container fetches the newest release from GitHub by itself;
+# later updates show up in the app (Settings → Updates). Open http://YOUR-ZIMAOS-IP:8742
 name: buddy-backup
 
 services:
@@ -26,6 +27,8 @@ services:
       BB_NAME: ""
       BB_UI_PASSWORD: ""
       BB_EXCLUDE: AppData/buddy-backup,BuddyBackup
+      BB_GITHUB_REPO: __REPO__
+      BB_GITHUB_TOKEN: ""
       PYTHONUNBUFFERED: "1"
     entrypoint:
       - python3
@@ -38,6 +41,10 @@ __BOOTSTRAP__
           description:
             en_us: Name your buddies see (can also be set in the app)
             de_de: Name, den deine Buddies sehen (auch in der App einstellbar)
+        - container: BB_GITHUB_TOKEN
+          description:
+            en_us: Only for a private GitHub repository – a fine-grained token with read access to its contents
+            de_de: Nur bei privatem GitHub-Repository – ein Fine-grained-Token mit Lesezugriff auf die Inhalte
         - container: BB_UI_PASSWORD
           description:
             en_us: Optional password for the web UI
@@ -76,7 +83,7 @@ x-casaos:
   port_map: "8742"
   scheme: http
   index: /
-  icon: ""
+  icon: https://raw.githubusercontent.com/__REPO__/main/app/static/icon.png
   title:
     en_us: Buddy Backup
     de_de: Buddy Backup

@@ -23,7 +23,8 @@ DEFAULT = {
         "download_limit_kbps": 0,
         "safe_mode": False,       # set after a recovery-kit import: own backups stay paused
         "kit_downloaded": False,
-        "share_folder_names": True,  # buddies see your folder names (e.g. "Photos"); file names stay encrypted
+        "share_folder_names": True,
+        "auto_update": False,        # install new GitHub releases without asking  # buddies see your folder names (e.g. "Photos"); file names stay encrypted
     },
     # deviceID -> buddy record, see new_buddy()
     "buddies": {},

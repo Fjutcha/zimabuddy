@@ -19,6 +19,12 @@ const I18N = {
     add_title: "Add buddy", add_sub: "Swap Buddy IDs any way you like – messenger, email or QR code.",
     step1: "Exchange IDs", step2: "Buddy confirms", step3: "Set storage",
     your_id: "Your Buddy ID", your_id_hint: "Send this ID to your buddy. It contains no IP address – only your public key.",
+    upd_available: "Version {v} is available", upd_install: "Install now", upd_check: "Check now", upd_uptodate: "Up to date",
+    upd_checked: "checked {ago}", upd_auto: "Install updates automatically", upd_auto_hint: "New versions from GitHub are installed on their own and the app restarts briefly.",
+    upd_manual: "Manual update (ZIP file)", upd_downloading: "Downloading {v} · {done} / {total}", upd_source: "Updates from GitHub: {repo}", upd_notes: "What's new",
+    err_update_github_access: "GitHub denied access – the repository is private: set BB_GITHUB_TOKEN in the app settings, or make the repository public.",
+    err_update_github_none: "No release found on GitHub yet.", err_update_github_network: "GitHub is not reachable right now.",
+    err_update_github_off: "GitHub updates are switched off.", err_update_running: "An update is already being installed.",
     stored_at: "Stored in", encrypted: "Encrypted", where_title: "Where things are stored", where_store: "Data you keep for buddies",
     where_store_pattern: "<Buddy> (<ID>)/<Folder>", where_restore: "Your restores", where_config: "App settings and keys",
     share_names: "Show my folder names to my buddies", share_names_hint: "Your buddies then see e.g. \"Photos\" as folder name in their file browser. File names and contents always stay encrypted.",
@@ -110,6 +116,12 @@ const I18N = {
     add_title: "Buddy hinzufügen", add_sub: "Tauscht eure Buddy-IDs aus – egal wie: Messenger, Mail oder QR-Code.",
     step1: "IDs austauschen", step2: "Buddy bestätigt", step3: "Speicher festlegen",
     your_id: "Deine Buddy-ID", your_id_hint: "Schick diese ID an deinen Buddy. Sie enthält keine IP-Adresse – nur deinen öffentlichen Schlüssel.",
+    upd_available: "Version {v} ist verfügbar", upd_install: "Jetzt installieren", upd_check: "Jetzt prüfen", upd_uptodate: "Aktuell",
+    upd_checked: "geprüft {ago}", upd_auto: "Updates automatisch installieren", upd_auto_hint: "Neue Versionen von GitHub werden selbstständig installiert, die App startet dabei kurz neu.",
+    upd_manual: "Manuelles Update (ZIP-Datei)", upd_downloading: "Lade {v} · {done} / {total}", upd_source: "Updates von GitHub: {repo}", upd_notes: "Was ist neu",
+    err_update_github_access: "GitHub verweigert den Zugriff – das Repository ist privat: BB_GITHUB_TOKEN in den App-Einstellungen setzen oder das Repository öffentlich machen.",
+    err_update_github_none: "Auf GitHub gibt es noch keinen Release.", err_update_github_network: "GitHub ist gerade nicht erreichbar.",
+    err_update_github_off: "GitHub-Updates sind ausgeschaltet.", err_update_running: "Es wird schon ein Update installiert.",
     stored_at: "Gespeichert in", encrypted: "Verschlüsselt", where_title: "Wo liegt was?", where_store: "Daten, die du für Buddies speicherst",
     where_store_pattern: "<Buddy> (<ID>)/<Ordner>", where_restore: "Deine Wiederherstellungen", where_config: "App-Einstellungen und Schlüssel",
     share_names: "Meine Ordnernamen meinen Buddies zeigen", share_names_hint: "Deine Buddies sehen dann z. B. \"Photos\" als Ordnernamen in ihrem Dateibrowser. Dateinamen und Inhalte bleiben immer verschlüsselt.",
@@ -530,6 +542,8 @@ function viewBuddy(id) {
 
 function notices() {
   const out = [];
+  const gh = U?.github;
+  if (gh?.available && !gh.download) out.push(`<div class="note info row wrap" style="gap:10px">${icon("upload", 16)}<span style="flex:1"><b style="font-weight:500">${t("upd_available", { v: esc(gh.latest.version) })}</b>${notesList(gh.latest.notes) ? "" : ""}</span><a class="btn sm" href="#/settings">${t("upd_notes")}</a><button class="btn primary sm" data-action="gh-install">${t("upd_install")}</button></div>`);
   if (S.settings.safe_mode) out.push(`<div class="note warn">${t("safe_mode")}</div>`);
   else if (!S.settings.kit_downloaded && S.buddies.some((b) => b.mine.wants_backup)) out.push(`<div class="note warn row wrap"><span style="flex:1">${t("kit_missing")}</span><a class="btn sm" href="#/settings">${t("kit_download")}</a></div>`);
   if (S.error) out.push(`<div class="note bad">${t("err_syncthing")}</div>`);
@@ -667,17 +681,33 @@ function notesList(n) {
 function viewUpdates() {
   const u = U;
   if (!u) return "";
+  const gh = u.github;
   const others = (u.releases || []).filter((r) => r.version !== u.version);
+  let ghBlock = "";
+  if (gh && gh.enabled) {
+    const status = gh.available
+      ? `<div class="note info stack" style="gap:8px"><b style="font-weight:500">${t("upd_available", { v: esc(gh.latest.version) })}</b>${notesList(gh.latest.notes) || (gh.latest.body ? `<div class="small" style="white-space:pre-line">${esc(gh.latest.body)}</div>` : "")}<div><button class="btn primary sm" data-action="gh-install">${icon("upload", 16)}${t("upd_install")}</button></div></div>`
+      : gh.error ? `<div class="note bad">${t(gh.error)}</div>`
+      : `<div class="row small" style="gap:8px"><span class="pill ok">${t("upd_uptodate")}</span><span class="muted">${gh.checked_at ? t("upd_checked", { ago: ago(gh.checked_at) }) : ""}</span></div>`;
+    ghBlock = `<div class="stack" style="gap:10px">
+      <div class="row wrap"><span class="muted small" style="flex:1">${t("upd_source", { repo: esc(gh.repo) })}</span><button class="btn sm" data-action="gh-check">${icon("refresh", 16)}${t("upd_check")}</button></div>
+      ${status}
+      <label class="row small" style="gap:10px"><input type="checkbox" data-action="auto-update" ${gh.auto_install ? "checked" : ""}>${t("upd_auto")}</label>
+      <div class="muted small">${t("upd_auto_hint")}</div>
+    </div>`;
+  }
   return `<section class="card stack" style="gap:14px">
-    <div class="row wrap"><h2 style="flex:1">${t("updates")}</h2><span class="muted small">${t("current_version")}: <b style="color:var(--text);font-weight:500">${esc(u.version)}</b>${u.date ? " · " + esc(u.date) : ""}</span></div>
+    <div class="section-title"><div class="ic green" style="width:32px;height:32px;border-radius:9px;display:grid;place-items:center">${icon("upload", 16)}</div><h2>${t("updates")}</h2><span class="muted small">${t("current_version")}: <b style="color:var(--text);font-weight:500">${esc(u.version)}</b>${u.date ? " · " + esc(u.date) : ""}</span></div>
     ${u.rolled_back_from ? `<div class="note bad row wrap"><span style="flex:1">${t("rolled_back", { v: esc(u.rolled_back_from) })}</span><button class="btn sm" data-action="dismiss-rollback">${t("dismiss")}</button></div>` : ""}
-    ${notesList(u.notes)}
-    ${u.managed ? `<form class="stack" data-form="update" style="gap:10px">
-      <div class="muted small">${t("update_text")}</div>
-      <div class="row wrap"><label class="field" style="flex:1;min-width:220px">${t("update_file")}<input type="file" name="file" accept=".zip" required></label>
-      <button class="btn primary" type="submit" style="align-self:flex-end">${t("update_upload")}</button></div>
-    </form>
-    ${others.length ? `<div class="stack" style="gap:8px"><div class="muted small">${t("older_versions")}</div>${others.map((r) => `<div class="row"><span style="flex:1">${esc(r.version)} <span class="muted small">${esc(r.date)}</span></span><button class="btn sm" data-action="switch-version" data-v="${esc(r.version)}">${t("switch_to", { v: esc(r.version) })}</button></div>`).join("")}</div>` : ""}`
+    ${ghBlock}
+    ${u.managed ? `<details class="pending"><summary>${t("upd_manual")}</summary>
+      <form class="stack" data-form="update" style="gap:10px;margin-top:10px">
+        <div class="muted small">${t("update_text")}</div>
+        <div class="row wrap"><label class="field" style="flex:1;min-width:220px">${t("update_file")}<input type="file" name="file" accept=".zip" required></label>
+        <button class="btn" type="submit" style="align-self:flex-end">${t("update_upload")}</button></div>
+      </form></details>
+    ${others.length ? `<div class="stack" style="gap:8px"><div class="muted small">${t("older_versions")}</div>${others.map((r) => `<div class="row"><span style="flex:1">${esc(r.version)} <span class="muted small">${esc(r.date)}</span></span><button class="btn sm" data-action="switch-version" data-v="${esc(r.version)}">${t("switch_to", { v: esc(r.version) })}</button></div>`).join("")}</div>` : ""}
+    <div class="stack" style="gap:6px"><div class="muted small">${t("upd_notes")} ${esc(u.version)}</div>${notesList(u.notes)}</div>`
       : `<div class="muted small">${t("update_dev")}</div>`}
   </section>`;
 }
@@ -739,12 +769,12 @@ async function refresh(force) {
   render(force);
 }
 
-async function loadUpdateInfo() {
+async function loadUpdateInfo(force = true) {
   try { U = await api("GET", "/api/update"); } catch (e) { return; }
   let seen = null;
   try { seen = localStorage.getItem("bb-seen-version"); localStorage.setItem("bb-seen-version", U.version); } catch (e) {}
   if (seen && seen !== U.version && (U.notes?.[lang] || U.notes?.en || []).length && !modal) modal = { type: "whatsnew" };
-  render(true);
+  render(force);
 }
 
 async function waitForRestart(oldVersion) {
@@ -755,6 +785,9 @@ async function waitForRestart(oldVersion) {
     try {
       const u = await (await fetch("/api/update", { cache: "no-store" })).json();
       if (u.version && u.version !== oldVersion) { location.reload(); return; }
+      const d = u.github?.download;
+      if (d && d.total) { modal.pct = Math.max(5, Math.min(90, (90 * d.done) / d.total)); modal.detail = t("upd_downloading", { v: esc(d.version), done: fmtBytes(d.done), total: fmtBytes(d.total) }); render(true); await new Promise((r) => setTimeout(r, 700)); continue; }
+      if (u.github?.error && !d && Date.now() - start > 4000) { modal = null; render(true); toast(t(u.github.error)); return; }
     } catch (e) { /* restarting */ }
     try {
       const st = await fetch("/setup-status", { cache: "no-store" });
@@ -854,6 +887,9 @@ document.addEventListener("click", async (e) => {
       case "switch-version": { const v = el.dataset.v; if (!(await confirmBox(t("switch_q", { v })))) break; const old = U?.version; await api("POST", "/api/update/switch", { version: v }); await waitForRestart(old); break; }
       case "dismiss-rollback": await api("POST", "/api/update/dismiss"); await loadUpdateInfo(); await refresh(true); break;
       case "share-names": await api("POST", "/api/settings", { share_folder_names: el.checked }); toast(t("saved")); await refresh(true); break;
+      case "gh-check": U = { ...U, github: await api("POST", "/api/update/check") }; render(true); break;
+      case "gh-install": { const old = U?.version; await api("POST", "/api/update/github"); await waitForRestart(old); break; }
+      case "auto-update": await api("POST", "/api/settings", { auto_update: el.checked }); await loadUpdateInfo(); break;
       case "reconnect": await api("POST", `/api/buddies/${encodeURIComponent(id)}/reconnect`); toast(t("retrying")); setTimeout(() => refresh(true), 2500); break;
       case "resume": if (!(await confirmBox(t("resume_q")))) break; await api("POST", `/api/sources/${encodeURIComponent(el.dataset.sid)}/resume`); await refresh(true); break;
     }
@@ -877,3 +913,4 @@ window.addEventListener("hashchange", () => { picker = null; render(true); windo
 
 refresh(true).then(loadUpdateInfo);
 setInterval(() => refresh(false), 3000);
+setInterval(() => { if (!modal) loadUpdateInfo(false); }, 60000);
