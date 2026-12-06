@@ -56,7 +56,7 @@ The app looks for new GitHub releases every 6 hours (and on **Settings → Updat
 ### Publishing a release
 
 1. Raise `version` and write the patch notes (`en` / `de`) in `manifest.json`.
-2. Commit, then tag and push: `git tag v1.4.0 && git push origin v1.4.0`.
+2. Commit, then either push a tag (`git tag v1.4.0 && git push origin v1.4.0`) or create a release with tag `v1.4.0` on GitHub.
 3. The **Release** GitHub Action runs the tests, builds `buddy-backup-<version>.zip`, `docker-compose.yml` and `manifest.json`, and publishes them as a release. Every NAS sees it at its next check.
 
 ### Volumes

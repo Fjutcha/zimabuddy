@@ -1,10 +1,13 @@
 name: Release
 
-# Push a tag like v1.4.0 (matching "version" in manifest.json) to publish a release.
-# The app on every NAS finds it under Settings → Updates.
+# Publish a release with a tag like v1.4.0 (matching "version" in manifest.json) –
+# either push the tag or create the release on GitHub. This workflow builds the
+# package and attaches it; every NAS finds it under Settings → Updates.
 on:
   push:
     tags: ["v*"]
+  release:
+    types: [published]
 
 permissions:
   contents: write
@@ -38,6 +41,7 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.ref_name }}
           name: Buddy Backup ${{ github.ref_name }}
           body_path: dist/RELEASE_NOTES.md
           files: |
