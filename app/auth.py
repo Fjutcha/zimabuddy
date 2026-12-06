@@ -93,6 +93,10 @@ def _first_start() -> float:
         return now
 
 
+def start_setup_window():
+    _first_start()
+
+
 def setup_needs_code() -> bool:
     return time.time() - _first_start() > OPEN_SETUP_SECONDS
 
@@ -128,6 +132,28 @@ def make_session() -> str:
     return f"{body}.{sig}"
 
 
+REVOKED_FILE = config.CONFIG_DIR / "revoked-sessions.json"
+
+
+def _revoked() -> dict:
+    try:
+        data = json.loads(REVOKED_FILE.read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def revoke(token: str):
+    """Logging out ends this session on the server too, not only in the browser."""
+    if not valid_session(token):
+        return
+    expires, _fp, nonce, _sig = token.split(".")
+    with _lock:
+        data = {n: e for n, e in _revoked().items() if e > time.time()}
+        data[nonce] = int(expires)
+        _write_private(REVOKED_FILE, json.dumps(data))
+
+
 def valid_session(token: str) -> bool:
     try:
         expires, fp, nonce, sig = (token or "").split(".")
@@ -136,7 +162,7 @@ def valid_session(token: str) -> bool:
     body = f"{expires}.{fp}.{nonce}"
     good = hmac.new(_secret(), body.encode(), hashlib.sha256).hexdigest()
     return (hmac.compare_digest(good, sig) and int(expires) > time.time()
-            and hmac.compare_digest(fp, _fingerprint()))
+            and hmac.compare_digest(fp, _fingerprint()) and nonce not in _revoked())
 
 
 def throttled(ip: str) -> float:
@@ -156,4 +182,6 @@ def register_attempt(ip: str, ok: bool):
         lock = 0 if count < 5 else min(900, 30 * 2 ** (count - 5))
         _fails[ip] = (count, time.time() + lock)
         if len(_fails) > 10000:
-            _fails.clear()
+            # forget only addresses that are not locked right now
+            for key in [k for k, (_c, u) in _fails.items() if u < time.time()]:
+                del _fails[key]

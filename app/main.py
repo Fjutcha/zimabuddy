@@ -1,5 +1,6 @@
 """Buddy Backup – web app and API."""
 import io
+import ipaddress
 import logging
 import os
 import secrets
@@ -16,6 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import auth, config, kit, updater
+import release
 from release import ReleaseError
 from .engine import Engine, UserError
 from .st import Syncthing, SyncthingError, SyncthingProcess, cert_paths
@@ -47,7 +49,11 @@ class App:
         st = Syncthing(self.proc.url, self.proc.api_key)
         st.wait_ready()
         self.engine = Engine(self.state, st)
-        self.engine.reconcile()
+        auth.start_setup_window()  # the 30-minute window starts with the app, not with the first visitor
+        try:
+            self.engine.reconcile()
+        except Exception:  # the loop retries; a bad input must not keep the app from starting
+            log.exception("initial reconcile failed")
         self.thread = threading.Thread(target=self.loop, daemon=True)
         self.thread.start()
         updater.clear_markers_later()
@@ -99,9 +105,30 @@ def _same_origin(request: Request) -> bool:
     return True
 
 
+def _host_allowed(request: Request) -> bool:
+    """Only answer to names a LAN user actually types: IP addresses, plain host names,
+    .local/.lan/.home/.internal and BB_ALLOWED_HOSTS. Blocks DNS-rebinding pages."""
+    host = request.headers.get("host", "").strip().lower()
+    if host.startswith("["):
+        return True  # IPv6 literal
+    name = host.rsplit(":", 1)[0]
+    if not name:
+        return False
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        pass
+    if name in config.ALLOWED_HOSTS or "." not in name:
+        return True
+    return name.endswith((".local", ".lan", ".home", ".internal", ".home.arpa", ".fritz.box"))
+
+
 @app.middleware("http")
 async def security(request: Request, call_next):
     path = request.url.path
+    if not _host_allowed(request):
+        return JSONResponse({"error": "err_host", "hint": "add this host name to BB_ALLOWED_HOSTS"}, status_code=403)
     if request.method not in ("GET", "HEAD", "OPTIONS") and not _same_origin(request):
         return JSONResponse({"error": "err_forbidden"}, status_code=403)
     public = path == "/" or any(path == p or path.startswith(p) for p in PUBLIC)
@@ -171,7 +198,8 @@ def auth_login(request: Request, body: dict = Body(...)):
 
 
 @app.post("/api/auth/logout")
-def auth_logout():
+def auth_logout(request: Request):
+    auth.revoke(request.cookies.get(auth.COOKIE, ""))
     resp = JSONResponse({"ok": True})
     resp.delete_cookie(auth.COOKIE, path="/")
     return resp
@@ -419,6 +447,8 @@ async def update_upload(file: UploadFile = File(...)):
 @app.post("/api/update/switch")
 def update_switch(body: dict = Body(...)):
     version = str(body.get("version", ""))
+    if not release.VERSION_RE.match(version):
+        raise ReleaseError("err_update_unknown_version")
     updater.switch_to(version)
     core.state.log("updated", version=version)
     updater.schedule_restart(core.shutdown)

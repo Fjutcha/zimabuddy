@@ -11,11 +11,14 @@ Terms
            file with its name, quota grant/request and usage
 """
 import hashlib
+import hmac
 import json
 import logging
+import math
 import os
 import secrets
 import shutil
+import stat
 import threading
 import time
 from pathlib import Path
@@ -29,6 +32,8 @@ log = logging.getLogger("buddy.engine")
 
 GB = int(os.environ.get("BB_GB_BYTES", "1000000000"))  # tests shrink this
 CTL_PREFIX = "bbctl-"
+MAX_FOLDERS_PER_BUDDY = 50
+SIZE_WALK_SECONDS = float(os.environ.get("BB_SIZE_WALK_SECONDS", "30"))  # how often a buddy folder is measured
 DATA_PREFIX = "bbdata-"
 
 
@@ -94,6 +99,7 @@ class Engine:
         self.loop_ran_at = 0.0
         self._ctl_written = {}
         self._ignores_set = {}
+        self._walked = {}
         self._rates = {}             # device -> (outBytesTotal, inBytesTotal, time, out_rate, in_rate)
 
     # ------------------------------------------------------------------ ids
@@ -110,8 +116,17 @@ class Engine:
         return config.CTL_DIR / self.ctl_id(buddy_id)
 
     def source_id(self, path: str) -> str:
+        # keep the id of a folder that is already backed up
+        for sid, src in self.state.sources.items():
+            if src.get("path") == path:
+                return sid
+        # keyed with a local secret, so a buddy can't confirm folder names by guessing ids
+        secret = self.state.settings.get("id_secret")
+        if not secret:
+            secret = self.state.settings["id_secret"] = secrets.token_hex(16)
         rel = os.path.relpath(path, config.DATA_DIR)
-        return f"{DATA_PREFIX}{short(self.my_id).lower()}-{hashlib.sha1(rel.encode()).hexdigest()[:10]}"
+        digest = hmac.new(secret.encode(), rel.encode(), hashlib.sha256).hexdigest()[:10]
+        return f"{DATA_PREFIX}{short(self.my_id).lower()}-{digest}"
 
     @staticmethod
     def safe_name(name: str) -> str:
@@ -123,16 +138,31 @@ class Engine:
         return config.STORE_DIR / self.safe_name(f"{b.get('name') or 'Buddy'} ({short(buddy_id)})")
 
     def store_paths(self, buddy_id: str) -> dict:
-        """folder id -> readable path, e.g. ".../Mia (JIQH7Y7)/Photos"."""
+        """folder id -> readable path, e.g. ".../Mia (JIQH7Y7)/Photos".
+
+        The directory name is chosen once per folder and stored. The buddy's label
+        can only turn a placeholder name ("Folder 1a2b") into a real one, once, and
+        only into a name that is free – so a buddy can't move or merge folders here."""
         b = self.state.buddies.get(buddy_id) or {}
         names = (self.read_ctl(buddy_id).get("folders") or {})
-        out, used = {}, set()
-        for fid, meta in sorted(b.get("store_folders", {}).items()):
-            label = self.safe_name(names.get(fid) or f"Folder {fid[-4:]}")
-            if label.lower() in used:
-                label = f"{label} ({fid[-4:]})"
-            used.add(label.lower())
-            out[fid] = self.store_root(buddy_id) / label
+        folders = b.get("store_folders", {})
+        root = self.store_root(buddy_id)
+        on_disk = {p.name.lower() for p in root.iterdir()} if root.is_dir() else set()
+        taken = {m["dir"].lower() for m in folders.values() if m.get("dir")} | {"readme.txt"} | on_disk
+        out = {}
+        for fid, meta in sorted(folders.items()):
+            label = names.get(fid)
+            if not meta.get("dir") or (not meta.get("dir_final") and label):
+                if meta.get("dir"):
+                    taken.discard(meta["dir"].lower())
+                name = self.safe_name(label or f"Folder {fid[-4:]}")
+                if name.lower() in taken:
+                    name = self.safe_name(f"{name} {fid[-4:]}")
+                if name.lower() in taken:
+                    name = f"Folder {fid[-8:]}"
+                meta["dir"], meta["dir_final"] = name, bool(label)
+                taken.add(name.lower())
+            out[fid] = self.store_root(buddy_id) / meta["dir"]
         return out
 
     def write_store_readme(self, buddy_id: str):
@@ -164,19 +194,33 @@ class Engine:
         field is treated as untrusted: size-limited, type-checked, clamped."""
         f = self.ctl_path(buddy_id) / f"{buddy_id}.json"
         try:
-            if f.stat().st_size > 256 * 1024:
+            # O_NOFOLLOW: the buddy controls this folder and could plant a symlink
+            fd = os.open(f, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            try:
+                st = os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode) or st.st_size > 256 * 1024:
+                    return {}
+                raw = os.read(fd, 256 * 1024 + 1)
+            finally:
+                os.close(fd)
+            if len(raw) > 256 * 1024:
                 return {}
-            with open(f, "r", encoding="utf-8") as fh:
-                data = json.load(fh)
-        except (OSError, ValueError):
+
+            def no_constants(name):
+                raise ValueError(f"non-finite number {name}")
+            data = json.loads(raw.decode("utf-8"), parse_constant=no_constants)
+        except (OSError, ValueError, UnicodeDecodeError, RecursionError):
             return {}
         if not isinstance(data, dict):
             return {}
 
         def num(key, lo=0, hi=10 ** 7):
             try:
-                return min(hi, max(lo, int(data.get(key) or 0)))
-            except (TypeError, ValueError):
+                value = data.get(key) or 0
+                if isinstance(value, float) and not math.isfinite(value):
+                    return 0
+                return min(hi, max(lo, int(value)))
+            except (TypeError, ValueError, OverflowError):
                 return 0
 
         def text(value, n=200):
@@ -223,13 +267,17 @@ class Engine:
             "store_status": self._store_status(buddy_id),
         }
         fingerprint = json.dumps(body, sort_keys=True)
-        if self._ctl_written.get(buddy_id) == fingerprint and (self.ctl_path(buddy_id) / f"{self.my_id}.json").exists():
+        own = self.ctl_path(buddy_id) / f"{self.my_id}.json"
+        if self._ctl_written.get(buddy_id) == fingerprint and own.is_file() and not own.is_symlink():
             return
         body["updated_at"] = time.time()
         d = self.ctl_path(buddy_id)
         d.mkdir(parents=True, exist_ok=True)
-        tmp = d / f".{self.my_id}.json.tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
+        # fresh random temp name, created exclusively and never through a symlink;
+        # os.replace then swaps the directory entry (it doesn't follow a link either)
+        tmp = d / f".bbtmp-{secrets.token_hex(8)}"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(body, fh, indent=2)
         os.replace(tmp, d / f"{self.my_id}.json")
         self._ctl_written[buddy_id] = fingerprint
@@ -457,6 +505,7 @@ class Engine:
                 **self._folder_base(), "id": self.ctl_id(bid), "label": f"Buddy Backup · {b['name']}",
                 "path": str(self.ctl_path(bid)), "type": "sendreceive",
                 "devices": [{"deviceID": bid}], "rescanIntervalS": 60, "fsWatcherDelayS": 2, "paused": False,
+                "minDiskFree": {"value": config.STORE_MIN_FREE_PERCENT, "unit": "%"},
             }
             their = self.read_ctl(bid)
             keep = min(365, max(1, int(their.get("keep_days") or config.DEFAULT_KEEP_DAYS)))
@@ -620,9 +669,15 @@ class Engine:
 
     def apply_ignores(self, want: dict):
         for fid, w in want.items():
-            if w["type"] != "sendonly":
+            if w["type"] == "sendreceive" and fid.startswith(CTL_PREFIX):
+                # the control folder carries exactly two small JSON files – nothing else
+                # (no symlinks, no extra files a buddy could use to fill the disk)
+                bid = next(d["deviceID"] for d in w["devices"])
+                lines = [f"!/{self.my_id}.json", f"!/{bid}.json", "*"]
+            elif w["type"] == "sendonly":
+                lines = self.ignore_lines(w["path"])
+            else:
                 continue
-            lines = self.ignore_lines(w["path"])
             if self._ignores_set.get(fid) != lines:
                 self.st.set_ignores(fid, lines)
                 self._ignores_set[fid] = lines
@@ -642,9 +697,17 @@ class Engine:
                 pending = self.st.pending_folders(bid)
             except SyncthingError:
                 continue
+            own_prefix = f"{DATA_PREFIX}{short(bid).lower()}-"
             for fid, info in pending.items():
                 offer = (info.get("offeredBy") or {}).get(bid)
-                if not offer or not fid.startswith(DATA_PREFIX):
+                if not offer or not fid.startswith(own_prefix) or len(fid) > 64:
+                    continue  # a buddy may only offer folders named after its own device
+                if fid in self.state.sources or any(fid in o.get("store_folders", {})
+                                                    for oid, o in self.state.buddies.items() if oid != bid):
+                    log.warning("refusing folder %s from %s: id already in use", fid, bid)
+                    continue
+                if len(b.get("store_folders", {})) >= MAX_FOLDERS_PER_BUDDY:
+                    log.warning("refusing folder %s from %s: too many folders", fid, bid)
                     continue
                 if not offer.get("receiveEncrypted"):
                     # Never store a buddy's data unencrypted.
@@ -661,7 +724,18 @@ class Engine:
     def enforce_quotas(self):
         changed = False
         for bid, b in self.state.buddies.items():
-            used = sum(self.sizes.set_now(p) for p in self.store_paths(bid).values() if p.exists())
+            self.store_paths(bid)  # settles folder names before measuring
+            root = self.store_root(bid)
+            last = self._walked.get(bid, 0)
+            if bid not in self.store_usage or time.time() - last > SIZE_WALK_SECONDS:
+                # the whole buddy folder counts, leftovers included (only README.txt is ours)
+                used = self.sizes.set_now(root) if root.exists() else 0
+                readme = root / "README.txt"
+                if readme.is_file() and not readme.is_symlink():
+                    used = max(0, used - readme.stat().st_size)
+                self._walked[bid] = time.time()
+            else:
+                used = self.store_usage[bid]
             self.store_usage[bid] = used
             if not b.get("store_folders"):
                 continue
@@ -722,6 +796,9 @@ class Engine:
         except SyncthingError as exc:
             self.last_error = str(exc)
             log.warning("tick failed: %s", exc)
+        except Exception:  # never let one bad input stop backups and quota checks
+            self.last_error = "internal"
+            log.exception("tick failed")
         self.loop_ran_at = time.time()
 
     # ------------------------------------------------------------- status

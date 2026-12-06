@@ -1,19 +1,25 @@
 {
   "app": "buddy-backup",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "date": "2026-12-06",
   "notes": {
     "en": [
-      "Updates straight from GitHub: the app checks for new releases, shows what's new and installs with one click (or automatically, if you switch that on)",
-      "Download progress while an update is fetched",
-      "New installs fetch the app from GitHub by themselves – no ZIP upload needed anymore",
-      "App icon in the ZimaOS dashboard"
+      "Login: the app is protected by a password from the first start (set it on first visit; change it in Settings)",
+      "Security: blocks requests from other websites, strict browser security headers, safer update packages and stricter checks of what a buddy's NAS sends",
+      "Hardening against a misbehaving buddy NAS: control files can't be abused via symlinks or odd numbers, buddies can only offer their own folders, their whole folder counts toward the quota, folder names on your NAS stay fixed",
+      "The web UI only answers to local host names (protects against DNS rebinding); add others with BB_ALLOWED_HOSTS. Logging out ends the session on the server",
+      "Fallback package upload during installation needs a setup code from your NAS files",
+      "Container runs with minimal rights",
+      "More motion: pages slide in, progress bars and the status ring glide smoothly, livelier cards, buttons and dialogs (respects 'reduce motion')"
     ],
     "de": [
-      "Updates direkt von GitHub: die App sucht nach neuen Releases, zeigt die Neuerungen und installiert mit einem Klick (oder automatisch, wenn du das einschaltest)",
-      "Fortschrittsanzeige beim Herunterladen eines Updates",
-      "Neuinstallationen holen sich die App selbst von GitHub – kein ZIP-Upload mehr nötig",
-      "App-Icon im ZimaOS-Dashboard"
+      "Login: die App ist ab dem ersten Start mit einem Passwort geschützt (beim ersten Aufruf festlegen, in den Einstellungen änderbar)",
+      "Sicherheit: blockiert Anfragen von fremden Webseiten, strenge Sicherheits-Header, sicherere Update-Pakete und strengere Prüfung dessen, was das NAS eines Buddys schickt",
+      "Abgesichert gegen ein fehlerhaftes oder bösartiges Buddy-NAS: Steuerdateien nicht per Symlink oder seltsamen Zahlen ausnutzbar, Buddies dürfen nur eigene Ordner anbieten, ihr ganzer Ordner zählt zum Kontingent, Ordnernamen auf deinem NAS bleiben fest",
+      "Die Weboberfläche antwortet nur auf lokale Hostnamen (Schutz vor DNS-Rebinding); weitere über BB_ALLOWED_HOSTS. Abmelden beendet die Sitzung auch auf dem Server",
+      "Notfall-Upload bei der Installation braucht einen Setup-Code aus deinen NAS-Dateien",
+      "Container läuft mit minimalen Rechten",
+      "Mehr Bewegung: Seiten gleiten herein, Fortschrittsbalken und Statusring laufen flüssig, lebendigere Karten, Knöpfe und Dialoge (berücksichtigt 'Bewegung reduzieren')"
     ]
   },
   "repo": "Fjutcha/zimabuddy"

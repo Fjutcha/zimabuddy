@@ -52,7 +52,7 @@ def env():
         e = dict(os.environ,
                  BB_CONFIG_DIR=str(base / "config"), BB_DATA_DIR=str(base / "data"),
                  BB_EXTERNAL_SYNCTHING_URL=f"http://127.0.0.1:{FAKE_PORT}/{name}", BB_EXTERNAL_SYNCTHING_KEY=KEY,
-                 BB_LOOP_SECONDS="0.5", BB_GB_BYTES="1000", BB_NAME="Lars-NAS" if name == "a" else "Mia-NAS")
+                 BB_LOOP_SECONDS="0.5", BB_GB_BYTES="1000", BB_SIZE_WALK_SECONDS="0", BB_NAME="Lars-NAS" if name == "a" else "Mia-NAS")
         procs.append(subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(port),
                                        "--log-level", "warning"], cwd=ROOT, env=e))
     for port in PORTS.values():
@@ -244,6 +244,14 @@ def test_security(env):
     a.cookies.update(r.cookies)
     assert old.get("/api/status").status_code == 401
     assert a.get("/api/status").status_code == 200
+    # DNS rebinding: unknown host names are refused
+    assert anon.get("/api/auth", headers={"Host": "evil.example.com"}).status_code == 403
+    assert anon.get("/api/auth", headers={"Host": "zimaos.local:8742"}).status_code == 200
+    # logging out ends the session on the server
+    tok = httpx.Client(base_url=base); r = tok.post("/api/auth/login", json={"password": "new horse battery"})
+    stolen = dict(tok.cookies)
+    tok.post("/api/auth/logout")
+    assert httpx.Client(base_url=base, cookies=stolen).get("/api/status").status_code == 401
     # brute force is throttled
     codes = [anon.post("/api/auth/login", json={"password": f"wrong{i}"}).status_code for i in range(7)]
     assert 429 in codes, codes
@@ -259,6 +267,9 @@ def test_ctl_untrusted(tmp_path, monkeypatch):
     from app import engine as eng_mod
     importlib.reload(eng_mod)
     class St:
+        def pending_folders(self, _bid):
+            return {}
+
         def my_id(self):
             return "AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA"
     from app.state import State
@@ -270,6 +281,52 @@ def test_ctl_untrusted(tmp_path, monkeypatch):
     c = e.read_ctl(bid)
     assert c["use_gb"] == 0 and c["keep_days"] == 365 and len(c["name"]) <= 60 and c["store_status"] == {}
     assert e.safe_name(c["folders"]["bbdata-x"]) == "_.._etc"
+
+    # non-finite numbers don't crash anything
+    (d / f"{bid}.json").write_text('{"keep_days": Infinity, "use_gb": 1e999, "grant_gb": NaN}')
+    assert e.read_ctl(bid) == {}
+    (d / f"{bid}.json").write_text('{"use_gb": 1e999}')
+    assert e.read_ctl(bid)["use_gb"] == 0
+
+    # a symlink planted by the buddy is never followed – not for reading ...
+    secret = tmp_path / "secret.txt"; secret.write_text('{"name": "leaked"}')
+    (d / f"{bid}.json").unlink(); os.symlink(secret, d / f"{bid}.json")
+    assert e.read_ctl(bid) == {}
+    (d / f"{bid}.json").unlink(); os.symlink("/dev/zero", d / f"{bid}.json")
+    assert e.read_ctl(bid) == {}
+
+    # ... nor for writing our own file
+    from app.state import new_buddy
+    e.state.buddies[bid] = {**new_buddy(bid, "Mallory"), "accepted": True}
+    victim = tmp_path / "victim.txt"; victim.write_text("precious")
+    os.symlink(victim, d / f"{e.my_id}.json")
+    for name in (".AAAAAAA.json.tmp",):
+        os.symlink(victim, d / name)
+    e._store_status = lambda _bid: {}
+    e.write_ctl(bid)
+    assert victim.read_text() == "precious"
+    assert (d / f"{e.my_id}.json").is_file() and not (d / f"{e.my_id}.json").is_symlink()
+
+    # a buddy can only offer folders named after its own device id, and not reuse ids
+    class St2(St):
+        def pending_folders(self, _bid):
+            off = {"offeredBy": {bid: {"receiveEncrypted": True, "label": "x"}}}
+            return {"bbdata-aaaaaaa-0123456789": off, "bbdata-bbbbbbb-0123456789": off}
+    e.st = St2()
+    e.state.sources["bbdata-bbbbbbb-xxxx"] = {"id": "x", "path": "/x", "label": "x"}
+    e.accept_pending_folders()
+    assert list(e.state.buddies[bid]["store_folders"]) == ["bbdata-bbbbbbb-0123456789"]
+
+    # store folder names are fixed once: a later label can't move or merge folders
+    e.state.buddies[bid]["store_folders"]["bbdata-bbbbbbb-1111111111"] = {"label": "y"}
+    (d / f"{bid}.json").unlink()
+    (d / f"{bid}.json").write_text(json.dumps({"folders": {"bbdata-bbbbbbb-0123456789": "Photos",
+                                                          "bbdata-bbbbbbb-1111111111": "Photos"}}))
+    first = {k: v.name for k, v in e.store_paths(bid).items()}
+    assert len(set(first.values())) == 2 and "Photos" in first.values()
+    (d / f"{bid}.json").write_text(json.dumps({"folders": {"bbdata-bbbbbbb-0123456789": "README.txt",
+                                                          "bbdata-bbbbbbb-1111111111": "Other"}}))
+    assert {k: v.name for k, v in e.store_paths(bid).items()} == first
 
 
 def test_kit_roundtrip():

@@ -39,6 +39,7 @@ services:
       BB_EXCLUDE: AppData/buddy-backup,BuddyBackup
       BB_GITHUB_REPO: __REPO__
       BB_GITHUB_TOKEN: ""
+      BB_ALLOWED_HOSTS: ""
       PYTHONUNBUFFERED: "1"
     entrypoint:
       - python3
@@ -55,6 +56,10 @@ __BOOTSTRAP__
           description:
             en_us: Only for a private GitHub repository – a fine-grained token with read access to its contents
             de_de: Nur bei privatem GitHub-Repository – ein Fine-grained-Token mit Lesezugriff auf die Inhalte
+        - container: BB_ALLOWED_HOSTS
+          description:
+            en_us: Extra host names the web UI may be opened with (e.g. a MyFRITZ address), comma-separated
+            de_de: Weitere Hostnamen, unter denen die Weboberfläche geöffnet werden darf (z. B. eine MyFRITZ-Adresse), kommagetrennt
         - container: BB_UI_PASSWORD
           description:
             en_us: Optional password for the web UI

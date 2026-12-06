@@ -283,6 +283,8 @@ async function copyText(text) {
   return ok;
 }
 
+function setHTML(el, html) { if (el._html !== html) { el.innerHTML = html; el._html = html; } }
+function flash(el) { if (!el) return; el.classList.remove("saved-flash"); void el.offsetWidth; el.classList.add("saved-flash"); }
 function toast(msg) {
   const el = document.getElementById("toast");
   el.textContent = msg; el.classList.remove("hidden");
@@ -307,27 +309,27 @@ function renderChrome() {
   const dark = document.documentElement.dataset.theme === "dark";
   const th = document.getElementById("theme");
   th.setAttribute("aria-label", t(dark ? "theme_light" : "theme_dark"));
-  th.innerHTML = dark
+  setHTML(th, dark
     ? '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#F2C26B" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>'
-    : '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
+    : '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>');
   const open = renderChrome.langOpen;
   const cur = LANGS.find((l) => l[0] === lang);
-  document.getElementById("lang").innerHTML = `
+  setHTML(document.getElementById("lang"), `
     <button type="button" data-action="lang-toggle" aria-haspopup="menu" aria-expanded="${open}" aria-label="${t("lang_label")}: ${cur[1]}">
       ${FLAGS[lang]}<span>${lang.toUpperCase()}</span>
       <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
     </button>
-    ${open ? `<div role="menu">${LANGS.map(([c, n]) => `<button type="button" role="menuitemradio" aria-checked="${c === lang}" data-action="lang-set" data-lang="${c}">${FLAGS[c]}<span style="flex:1">${n}</span></button>`).join("")}</div>` : ""}`;
+    ${open ? `<div role="menu">${LANGS.map(([c, n]) => `<button type="button" role="menuitemradio" aria-checked="${c === lang}" data-action="lang-set" data-lang="${c}">${FLAGS[c]}<span style="flex:1">${n}</span></button>`).join("")}</div>` : ""}`);
   const r = route();
   const pending = (S?.incoming || []).length;
   const items = [["overview", "nav_overview", "grid"], ["buddies", "nav_buddies", "users"], ["restore", "nav_restore", "restore"], ["settings", "nav_settings", "gear"]];
   const active = r.page === "buddy" || r.page === "add" ? "buddies" : r.page;
-  document.getElementById("nav").innerHTML = items.map(([p, k, ic]) =>
+  setHTML(document.getElementById("nav"), items.map(([p, k, ic]) =>
     `<a href="#/${p}" class="${active === p ? "on" : ""}" ${active === p ? 'aria-current="page"' : ""}>${icon(ic)}${t(k)}${p === "overview" && pending ? `<span class="badge">${pending}</span>` : ""}</a>`).join("") +
-    `<div class="side-foot"><div class="row" style="gap:8px;font-weight:500"><span class="dot ${S?.me?.online ? "pulse" : "off"}"></span>${t(S?.me?.online ? "online" : "offline")}</div><div class="muted" style="font-size:12px">${t("online_hint")}</div></div>`;
+    `<div class="side-foot"><div class="row" style="gap:8px;font-weight:500"><span class="dot ${S?.me?.online ? "pulse" : "off"}"></span>${t(S?.me?.online ? "online" : "offline")}</div><div class="muted" style="font-size:12px">${t("online_hint")}</div></div>`);
   document.getElementById("brand-sub").textContent = S?.me?.name || "";
   const conn = (S?.buddies || []).filter((b) => b.connected).length;
-  document.getElementById("netpill").innerHTML = S ? `<span class="netpill"><span class="dot ${S.me.online ? "" : "off"}"></span>${tn("n_connected", conn)}</span>` : "";
+  setHTML(document.getElementById("netpill"), S ? `<span class="netpill"><span class="dot ${S.me.online ? "" : "off"}"></span>${tn("n_connected", conn)}</span>` : "");
 }
 
 /* ----------------------------------------------------------------- views */
@@ -383,7 +385,7 @@ function progressBlock(b, compact) {
   const right = running ? `${t("left_bytes", { size: fmtBytes(p.need) })}${fmtRate(p.rate_out) ? " · " + fmtRate(p.rate_out) : ""}` : (p.total ? t("synced") : "");
   return `<div class="prog">
     <div class="meta"><span><b>${pct}%</b> · ${fmtBytes(p.total - p.need)} / ${fmtBytes(p.total)}</span><span>${right}</span></div>
-    <div class="bar ${compact ? "" : "big"} ${running ? "run" : ""}" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${Math.max(pct, p.total ? 1 : 0)}%"></i></div>
+    <div class="bar ${compact ? "" : "big"} ${running ? "run" : ""}" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i data-k="prog-${esc(b.id)}-${compact ? "c" : "b"}" style="width:${Math.max(pct, p.total ? 1 : 0)}%"></i></div>
   </div>`;
 }
 
@@ -441,7 +443,7 @@ function viewOverview() {
   <div class="hero ${h.cls}">
     <div class="ic">${icon(h.ic, 28)}</div>
     <div class="txt"><h1>${h.title}</h1><div class="muted" style="margin-top:4px">${h.sub}</div></div>
-    ${h.ring !== undefined ? `<div class="ring" style="--p:${h.ring}"><span>${h.ring}%</span></div>` : ""}
+    ${h.ring !== undefined ? `<div class="ring" data-k="ring" style="--p:${h.ring}"><span>${h.ring}%</span></div>` : ""}
     ${h.cta || ""}
   </div>
   ${notices()}
@@ -474,7 +476,7 @@ function folderCard(b, f) {
     const pct = Math.floor(f.completion || 0);
     const running = f.needBytes > 0 && b.connected && !blockedReason(b);
     body += `<div class="prog"><div class="meta"><span>${fmtBytes(f.globalBytes - (f.needBytes || 0))} / ${fmtBytes(f.globalBytes)}</span><span>${f.needBytes ? t("left_bytes", { size: fmtBytes(f.needBytes) }) : ""}</span></div>
-      <div class="bar ${running ? "run" : ""}"><i style="width:${Math.max(1, pct)}%"></i></div></div>`;
+      <div class="bar ${running ? "run" : ""}"><i data-k="f-${esc(f.id)}" style="width:${Math.max(1, pct)}%"></i></div></div>`;
   }
   if (f.error) body += `<div class="note bad">${t("local_error")}: ${esc(f.error)}</div>`;
   const r = f.remote || {};
@@ -520,7 +522,7 @@ function viewBuddy(id) {
         <div class="muted small" style="text-align:right">${t("their_grant", { name: esc(b.name), gb: fmtGB(grantMax) })}<br>${t("left", { gb: fmtGB(Math.max(0, grantMax - Math.min(useGb, grantMax))) })}</div>
       </div>
       <div class="stack" style="gap:6px">
-        <div class="bar big" style="position:relative"><i id="quota-bar" style="width:${pct}%"></i><span aria-hidden="true" style="position:absolute;top:0;bottom:0;left:${selPct}%;width:2px;background:#E8A33D"></span></div>
+        <div class="bar big" style="position:relative"><i id="quota-bar" data-k="quota-${esc(id)}" style="width:${pct}%"></i><span aria-hidden="true" style="position:absolute;top:0;bottom:0;left:${selPct}%;width:2px;background:#E8A33D"></span></div>
         <input type="range" min="1" max="${grantMax}" step="1" value="${Math.min(useGb, grantMax)}" data-draft="${k("use")}" aria-label="${t("your_quota")}">
         <div class="row small muted" style="justify-content:space-between"><span>1 GB</span><span style="color:var(--warn)">${t("selected_size", { size: fmtBytes(selSize) })}</span><span>${fmtGB(grantMax)}</span></div>
       </div>
@@ -664,15 +666,14 @@ function viewSettings() {
       <div class="muted small">${t("your_id")}</div><div class="devid mono small">${esc(S.me.id)}</div>
     </div>
   </section>
-  <section class="grid2">
-    <form class="box stack" data-form="password" style="gap:12px">
+  <section>
+    <form class="box stack" data-form="password" style="gap:12px;max-width:560px">
       <div class="section-title"><div class="ic blue" style="width:32px;height:32px;border-radius:9px;display:grid;place-items:center">${icon("key", 16)}</div><h2>${t("change_pw")}</h2></div>
       <label class="field">${t("current_pw")}<input type="password" name="current" required autocomplete="current-password"></label>
       <label class="field">${t("new_pw")}<input type="password" name="new" required minlength="8" autocomplete="new-password"></label>
       <label class="field">${t("password2")}<input type="password" name="new2" required minlength="8" autocomplete="new-password"></label>
       <div class="row"><button class="btn primary" type="submit">${t("change_pw")}</button><span class="spacer"></span><button class="btn" type="button" data-action="logout">${t("logout")}</button></div>
     </form>
-    <div></div>
   </section>
   <section class="card stack" style="gap:12px">
     <div class="section-title"><div class="ic blue" style="width:32px;height:32px;border-radius:9px;display:grid;place-items:center">${icon("folder", 16)}</div><h2>${t("where_title")}</h2></div>
@@ -806,17 +807,56 @@ function render(force) {
   if (!force && a && ["INPUT", "SELECT", "TEXTAREA"].includes(a.tagName) && a.type !== "checkbox") return;
   if (AUTH) {
     renderChrome();
-    document.getElementById("nav").innerHTML = ""; document.getElementById("netpill").innerHTML = "";
-    document.getElementById("view").innerHTML = viewAuth();
-    document.getElementById("modal").innerHTML = "";
+    setHTML(document.getElementById("nav"), ""); setHTML(document.getElementById("netpill"), "");
+    setHTML(document.getElementById("view"), viewAuth());
+    setHTML(document.getElementById("modal"), "");
     return;
   }
   renderChrome();
-  if (!S) { document.getElementById("view").innerHTML = ""; return; }
+  if (!S) { setHTML(document.getElementById("view"), ""); return; }
   const r = route();
   const views = { overview: viewOverview, add: viewAdd, buddies: viewAdd, buddy: () => viewBuddy(r.arg), restore: viewRestore, settings: viewSettings };
-  document.getElementById("view").innerHTML = (views[r.page] || viewOverview)();
-  document.getElementById("modal").innerHTML = viewModal();
+  const view = document.getElementById("view");
+  const routeKey = `${r.page}/${r.arg}`;
+  const html = (views[r.page] || viewOverview)();
+  if (html !== view._html) {
+    const before = snapshot(view);
+    view.innerHTML = html;
+    view._html = html;
+    glide(view, before);
+  }
+  if (view._route !== routeKey) {
+    view._route = routeKey;
+    view.classList.remove("enter"); void view.offsetWidth; view.classList.add("enter");
+    clearTimeout(view._enterTm); view._enterTm = setTimeout(() => view.classList.remove("enter"), 900);
+  }
+  const m = document.getElementById("modal");
+  let mh = viewModal();
+  if (modal && m._type === modal.type) mh = mh.replace('class="modal-scrim"', 'class="modal-scrim still"');
+  m._type = modal ? modal.type : null;
+  if (mh !== m._html) { m.innerHTML = mh; m._html = mh; }
+}
+
+/* Bars and the ring move smoothly from their old to their new value across re-renders. */
+function snapshot(root) {
+  const out = {};
+  root.querySelectorAll("[data-k]").forEach((e) => { out[e.dataset.k] = e.dataset.k === "ring" ? e.style.getPropertyValue("--p") : e.style.width; });
+  return out;
+}
+function glide(root, before) {
+  const moves = [];
+  root.querySelectorAll("[data-k]").forEach((e) => {
+    const old = before[e.dataset.k];
+    if (old === undefined) return;
+    const ring = e.dataset.k === "ring";
+    const now = ring ? e.style.getPropertyValue("--p") : e.style.width;
+    if (old === now) return;
+    if (ring) e.style.setProperty("--p", old); else e.style.width = old;
+    moves.push([e, ring, now]);
+  });
+  if (!moves.length) return;
+  void root.offsetWidth;
+  requestAnimationFrame(() => moves.forEach(([e, ring, now]) => { if (ring) e.style.setProperty("--p", now); else e.style.width = now; }));
 }
 
 async function refresh(force) {
@@ -914,7 +954,9 @@ document.addEventListener("submit", async (e) => {
 });
 
 document.addEventListener("click", async (e) => {
-  const el = e.target.closest("[data-action]"); if (!el) {
+  const el = e.target.closest("[data-action]");
+  if (el && /^save-|pick-done/.test(el.dataset.action)) setTimeout(() => flash(el), 0);
+  if (!el) {
     if (renderChrome.langOpen && !e.target.closest("#lang")) { renderChrome.langOpen = false; renderChrome(); }
     return;
   }
@@ -967,6 +1009,7 @@ document.getElementById("theme").addEventListener("click", () => {
   document.documentElement.dataset.theme = next;
   try { localStorage.setItem("bb-theme", next); } catch (x) {}
   renderChrome();
+  const th = document.getElementById("theme"); th.classList.add("spin"); setTimeout(() => th.classList.remove("spin"), 520);
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {

@@ -89,7 +89,7 @@ Syncthing places a hidden `.stfolder` marker and a `.stignore` file in every fol
 | Variable | Default | |
 |---|---|---|
 | `BB_NAME` | `ZimaOS` | Name your buddies see (also settable in the UI) |
-| `BB_UI_PASSWORD` | – | Protect the web UI with a password (HTTP basic auth, any user name) |
+| `BB_UI_PASSWORD` | – | Fixed UI password from the compose file (otherwise you set it on first visit) |
 | `BB_EXCLUDE` | `AppData/buddy-backup,BuddyBackup` | Comma-separated paths below `/DATA` that are never backed up |
 | `BB_DEFAULT_KEEP_DAYS` | `30` | Default version retention you ask your buddy for |
 | `BB_STORE_MIN_FREE_PERCENT` | `5` | Free space Syncthing always leaves on the disk with your buddies' data |
@@ -98,8 +98,9 @@ Syncthing places a hidden `.stfolder` marker and a `.stignore` file in every fol
 | `BB_GITHUB_REPO` | `Fjutcha/zimabuddy` | Where updates come from (empty = no GitHub updates) |
 | `BB_GITHUB_TOKEN` | – | Only for a private repository: token with read access to its contents |
 | `BB_UPDATE_CHECK_HOURS` | `6` | How often to look for updates |
+| `BB_ALLOWED_HOSTS` | – | Extra host names for the web UI (IP addresses, plain names and `.local`/`.lan`/`.fritz.box` always work) |
 
-The web UI (including the setup page and the updater) has no login by default. Keep port 8742 inside your LAN, or set `BB_UI_PASSWORD`.
+The web UI asks for a password on first visit (see [SECURITY.md](SECURITY.md)). Keep port 8742 inside your LAN; for remote access use a VPN rather than a port forward.
 
 ## Usage
 

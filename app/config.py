@@ -33,6 +33,9 @@ EXTERNAL_SYNCTHING_KEY = os.environ.get("BB_EXTERNAL_SYNCTHING_KEY", "")
 # Paths (relative to DATA_DIR) that are never backed up, e.g. this app's own data on ZimaOS.
 EXCLUDE = [x.strip().strip("/") for x in os.environ.get("BB_EXCLUDE", "AppData/buddy-backup,BuddyBackup").split(",") if x.strip()]
 
+# Extra host names the web UI answers to (e.g. a MyFRITZ or reverse-proxy name), comma-separated.
+ALLOWED_HOSTS = {h.strip().lower() for h in os.environ.get("BB_ALLOWED_HOSTS", "").split(",") if h.strip()}
+
 UI_PASSWORD = os.environ.get("BB_UI_PASSWORD", "")
 LOOP_SECONDS = float(os.environ.get("BB_LOOP_SECONDS", "20"))
 DEFAULT_KEEP_DAYS = int(os.environ.get("BB_DEFAULT_KEEP_DAYS", "30"))
