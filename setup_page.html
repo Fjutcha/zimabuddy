@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Buddy Backup</title>
+<style>
+body{margin:0;font:15px/1.5 Roboto,system-ui,-apple-system,"Segoe UI",sans-serif;background:#EEF1F5;color:#1F2329;display:grid;place-items:center;min-height:100vh;padding:20px;box-sizing:border-box}
+main{background:#fff;padding:32px;border-radius:16px;width:min(480px,100%);box-sizing:border-box;box-shadow:0 12px 32px rgba(15,23,42,.14);display:flex;flex-direction:column;gap:16px}
+h1{font-size:22px;font-weight:500;margin:0}p{color:#5F6672;margin:0}
+button{height:42px;padding:0 18px;border:0;border-radius:8px;background:#2F6FED;color:#fff;font:inherit;font-weight:500;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+.bar{height:10px;border-radius:99px;background:#ECEEF1;overflow:hidden;position:relative}
+.bar i{display:block;height:100%;width:0;background:#2F6FED;border-radius:99px;transition:width .4s ease}
+.bar.busy i{width:35%!important;position:absolute;animation:slide 1.3s ease-in-out infinite}
+@keyframes slide{0%{left:-35%}100%{left:100%}}
+@media (prefers-reduced-motion:reduce){.bar.busy i{animation:none;left:0;width:100%!important;opacity:.5}}
+.steps{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px;font-size:14px;color:#5F6672}
+.steps li::before{content:"○";display:inline-block;width:22px;color:#C9CED6}
+.steps li.on{color:#1F2329;font-weight:500}.steps li.on::before{content:"●";color:#2F6FED}
+.steps li.ok::before{content:"✓";color:#12A16B}
+.err{color:#C4312B}.hidden{display:none}
+@media(prefers-color-scheme:dark){body{background:#0B1018;color:#E8EAED}main{background:#1B1F26}p,.steps{color:#A0A7B1}.bar{background:#2E343D}.steps li.on{color:#E8EAED}.err{color:#FF8A8A}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Buddy Backup</h1>
+  <p id="intro"></p>
+  <div id="pick"><input type="file" id="f" accept=".zip"></div>
+  <button id="b" type="button"></button>
+  <div id="prog" class="hidden" style="display:flex;flex-direction:column;gap:12px">
+    <div class="bar" id="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i id="fill"></i></div>
+    <ul class="steps" id="steps"></ul>
+    <div id="detail" style="font-size:13px;color:inherit;opacity:.8" role="status"></div>
+  </div>
+</main>
+<script>
+const de = (navigator.language || "").startsWith("de");
+const T = de ? {
+  intro: "Lade das App-Paket (buddy-backup-x.y.z.zip) hoch, um die Installation abzuschliessen.",
+  setup: "Buddy Backup wird eingerichtet. Das dauert beim ersten Start ein paar Minuten.",
+  install: "Installieren", choose: "Bitte zuerst die ZIP-Datei auswählen.",
+  steps: ["Paket hochladen", "Syncthing herunterladen", "Python-Pakete installieren", "App starten"],
+  done: "Fertig – die App öffnet sich gleich.", error: "Fehler: "
+} : {
+  intro: "Upload the app package (buddy-backup-x.y.z.zip) to finish the installation.",
+  setup: "Buddy Backup is being set up. The first start takes a few minutes.",
+  install: "Install", choose: "Choose the ZIP file first.",
+  steps: ["Upload package", "Download Syncthing", "Install Python packages", "Start the app"],
+  done: "Done – the app opens in a moment.", error: "Error: "
+};
+const STEP = { upload: 0, syncthing: 1, packages: 2, starting: 3 };
+const $ = (id) => document.getElementById(id);
+$("intro").textContent = T.intro; $("b").textContent = T.install;
+$("steps").innerHTML = T.steps.map((s) => `<li>${s}</li>`).join("");
+
+function show(step, pct, busy, detail) {
+  $("prog").classList.remove("hidden");
+  const items = [...$("steps").children];
+  items.forEach((li, i) => { li.className = i < step ? "ok" : i === step ? "on" : ""; });
+  $("bar").classList.toggle("busy", !!busy);
+  $("fill").style.width = Math.max(2, Math.min(100, pct)) + "%";
+  $("bar").setAttribute("aria-valuenow", Math.round(pct));
+  $("detail").textContent = detail || "";
+  $("detail").className = "";
+}
+function fail(msg) { $("detail").textContent = T.error + msg; $("detail").className = "err"; $("b").disabled = false; }
+
+async function poll() {
+  for (;;) {
+    try {
+      const h = await fetch("/healthz", { cache: "no-store" });
+      if (h.ok) { show(4, 100, false, T.done); setTimeout(() => location.reload(), 800); return; }
+    } catch (e) { /* restarting */ }
+    try {
+      const r = await fetch("/setup-status", { cache: "no-store" });
+      if (r.ok) {
+        const s = await r.json();
+        if (s.step === "error") { fail(s.detail || ""); }
+        else {
+          const i = STEP[s.step] ?? 3;
+          // overall bar: upload 0-15, syncthing 15-60, packages 60-90, starting 90-98
+          const ranges = [[0, 15], [15, 60], [60, 90], [90, 98]];
+          const [a, b] = ranges[i];
+          const pct = a + (b - a) * ((s.pct ?? 0) / 100);
+          show(i, pct, s.pct === null || s.pct === undefined, s.detail || "");
+        }
+      }
+    } catch (e) { /* switching from installer to app */ }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
+$("b").onclick = () => {
+  const f = $("f").files[0];
+  if (!f) { $("detail").textContent = T.choose; $("prog").classList.remove("hidden"); return; }
+  $("b").disabled = true;
+  const x = new XMLHttpRequest();
+  x.open("POST", "/install");
+  x.upload.onprogress = (e) => { if (e.lengthComputable) show(0, 15 * e.loaded / e.total, false, `${Math.round(e.loaded / 1e6 * 10) / 10} / ${Math.round(e.total / 1e6 * 10) / 10} MB`); };
+  x.onload = () => { if (x.status !== 200) return fail(x.responseText); $("pick").remove(); $("b").remove(); $("intro").textContent = T.setup; show(1, 15, true, ""); poll(); };
+  x.onerror = () => fail("network");
+  x.send(f);
+};
+
+// Opened while the launcher is already setting up (page reload): skip the upload part.
+fetch("/setup-status", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).then((s) => {
+  if (s && s.step && s.step !== "upload") { $("pick").remove(); $("b").remove(); $("intro").textContent = T.setup; poll(); }
+}).catch(() => {});
+</script>
+</body>
+</html>

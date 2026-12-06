@@ -1,0 +1,88 @@
+# Buddy Backup __VERSION__ – paste this into ZimaOS: App Store → Custom Install → Import (Docker Compose)
+# After the container starts, open http://YOUR-ZIMAOS-IP:8742 and upload buddy-backup-__VERSION__.zip once.
+name: buddy-backup
+
+services:
+  buddy-backup:
+    image: python:3.12-slim
+    container_name: buddy-backup
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    ports:
+      - "8742:8742"
+      - "22100:22000/tcp"
+      - "22100:22000/udp"
+    volumes:
+      - /DATA/AppData/buddy-backup/app:/app
+      - /DATA/AppData/buddy-backup/config:/config
+      - /DATA:/data
+    environment:
+      TZ: Europe/Berlin
+      BB_APP_ROOT: /app
+      BB_CONFIG_DIR: /config
+      BB_DATA_DIR: /data
+      BB_PORT: "8742"
+      BB_NAME: ""
+      BB_UI_PASSWORD: ""
+      BB_EXCLUDE: AppData/buddy-backup,BuddyBackup
+      PYTHONUNBUFFERED: "1"
+    entrypoint:
+      - python3
+      - -c
+      - |
+__BOOTSTRAP__
+    x-casaos:
+      envs:
+        - container: BB_NAME
+          description:
+            en_us: Name your buddies see (can also be set in the app)
+            de_de: Name, den deine Buddies sehen (auch in der App einstellbar)
+        - container: BB_UI_PASSWORD
+          description:
+            en_us: Optional password for the web UI
+            de_de: Optionales Passwort für die Weboberfläche
+      ports:
+        - container: "8742"
+          description:
+            en_us: Web UI
+            de_de: Weboberfläche
+        - container: "22000"
+          description:
+            en_us: Optional, faster direct connections in your LAN (no router change needed)
+            de_de: Optional, schnellere direkte Verbindungen im LAN (keine Router-Änderung nötig)
+      volumes:
+        - container: /app
+          description:
+            en_us: App files and updates
+            de_de: App-Dateien und Updates
+        - container: /config
+          description:
+            en_us: Identity, keys and settings
+            de_de: Identität, Schlüssel und Einstellungen
+        - container: /data
+          description:
+            en_us: Your data. Buddies' encrypted data is kept in /DATA/BuddyBackup/Stored for buddies, restores go to /DATA/BuddyBackup/Restored
+            de_de: Deine Daten. Verschlüsselte Daten deiner Buddies liegen in /DATA/BuddyBackup/Stored for buddies, Wiederherstellungen in /DATA/BuddyBackup/Restored
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: buddy-backup
+  author: Lars
+  developer: Lars
+  category: Backup
+  port_map: "8742"
+  scheme: http
+  index: /
+  icon: ""
+  title:
+    en_us: Buddy Backup
+    de_de: Buddy Backup
+  tagline:
+    en_us: Encrypted backups to a friend's NAS – no port forwarding
+    de_de: Verschlüsselte Backups auf das NAS eines Freundes – ohne Portfreigabe
+  description:
+    en_us: Pair with a friend's NAS, let them confirm and choose how much of their storage you use. Your data is end-to-end encrypted; connections use NAT traversal and relays, so no ports need to be opened.
+    de_de: Verbinde dich mit dem NAS eines Freundes, lass ihn bestätigen und lege fest, wie viel seines Speichers du nutzt. Deine Daten sind Ende-zu-Ende verschlüsselt; Verbindungen laufen über NAT-Traversal und Relays, es muss kein Port geöffnet werden.

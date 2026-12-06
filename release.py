@@ -1,0 +1,150 @@
+"""Install and switch app releases. Shared by the first-run bootstrap, the
+launcher and the in-app updater, so it only uses the standard library.
+
+Layout below APP_ROOT (default /app, a volume on the NAS):
+    releases/<version>/   unpacked release ZIPs (manifest.json, launcher.py, app/, …)
+    current -> releases/<version>
+    venv/                 Python packages, rebuilt when requirements.txt changes
+    bin/                  Syncthing binary
+"""
+import io
+import json
+import os
+import re
+import shutil
+import time
+import zipfile
+from pathlib import Path
+
+APP_ROOT = Path(os.environ.get("BB_APP_ROOT", "/app"))
+MAX_ZIP = 60 * 1024 * 1024
+KEEP_RELEASES = 3
+VERSION_RE = re.compile(r"^\d+\.\d+\.\d+([.-][0-9A-Za-z.-]+)?$")
+
+
+class ReleaseError(ValueError):
+    pass
+
+
+def releases_dir() -> Path:
+    return APP_ROOT / "releases"
+
+
+def current_dir() -> Path:
+    return APP_ROOT / "current"
+
+
+def read_manifest(path: Path) -> dict:
+    try:
+        with open(path / "manifest.json", "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def current_version() -> str:
+    return read_manifest(current_dir()).get("version", "")
+
+
+def _version_key(v: str):
+    return [int(x) if x.isdigit() else x for x in re.split(r"[.-]", v)]
+
+
+def list_releases() -> list:
+    out = []
+    if releases_dir().is_dir():
+        for d in releases_dir().iterdir():
+            m = read_manifest(d)
+            if m.get("app") == "buddy-backup" and m.get("version") == d.name:
+                out.append(m)
+    return sorted(out, key=lambda m: _version_key(m["version"]), reverse=True)
+
+
+def install_zip(blob: bytes) -> dict:
+    """Validate and unpack a release ZIP. Returns its manifest. Does not activate it."""
+    if len(blob) > MAX_ZIP:
+        raise ReleaseError("err_update_too_big")
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(blob))
+    except zipfile.BadZipFile as exc:
+        raise ReleaseError("err_update_not_zip") from exc
+    names = zf.namelist()
+    # allow one wrapping folder (e.g. buddy-backup-1.2.0/manifest.json)
+    prefix = ""
+    if "manifest.json" not in names:
+        tops = {n.split("/", 1)[0] for n in names if "/" in n}
+        if len(tops) == 1 and f"{next(iter(tops))}/manifest.json" in names:
+            prefix = next(iter(tops)) + "/"
+    try:
+        manifest = json.loads(zf.read(prefix + "manifest.json"))
+    except (KeyError, ValueError) as exc:
+        raise ReleaseError("err_update_no_manifest") from exc
+    version = str(manifest.get("version", ""))
+    if manifest.get("app") != "buddy-backup" or not VERSION_RE.match(version):
+        raise ReleaseError("err_update_wrong_app")
+    for required in ("launcher.py", "release.py", "requirements.txt", "app/main.py"):
+        if prefix + required not in names:
+            raise ReleaseError("err_update_incomplete")
+
+    releases_dir().mkdir(parents=True, exist_ok=True)
+    tmp = releases_dir() / f".tmp-{version}-{int(time.time())}"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir()
+    base = tmp.resolve()
+    for info in zf.infolist():
+        if not info.filename.startswith(prefix) or info.is_dir():
+            continue
+        rel = info.filename[len(prefix):]
+        target = (base / rel).resolve()
+        if base not in target.parents:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise ReleaseError("err_update_bad_path")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with zf.open(info) as src, open(target, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+    final = releases_dir() / version
+    if final.exists():
+        if final.resolve() == current_dir().resolve():
+            # reinstalling the running version: replace in place via a side folder
+            old = releases_dir() / f".old-{version}-{int(time.time())}"
+            final.rename(old)
+            tmp.rename(final)
+            shutil.rmtree(old, ignore_errors=True)
+        else:
+            shutil.rmtree(final)
+            tmp.rename(final)
+    else:
+        tmp.rename(final)
+    return manifest
+
+
+def activate(version: str):
+    target = releases_dir() / version
+    if not (target / "launcher.py").exists():
+        raise ReleaseError("err_update_unknown_version")
+    before = current_version()
+    if before and before != version:
+        (APP_ROOT / "previous").write_text(before)
+    link_tmp = APP_ROOT / ".current.tmp"
+    if link_tmp.is_symlink() or link_tmp.exists():
+        link_tmp.unlink()
+    os.symlink(Path("releases") / version, link_tmp)
+    os.replace(link_tmp, current_dir())
+    marker = APP_ROOT / "just-updated"
+    marker.write_text(version)
+    prune()
+
+
+def prune():
+    keep = {m["version"] for m in list_releases()[:KEEP_RELEASES]}
+    keep.add(current_version())
+    prev = APP_ROOT / "previous"
+    if prev.exists():
+        keep.add(prev.read_text().strip())
+    for d in releases_dir().iterdir():
+        if d.name.startswith(".tmp-") or d.name.startswith(".old-"):
+            if time.time() - d.stat().st_mtime > 3600:
+                shutil.rmtree(d, ignore_errors=True)
+            continue
+        if d.is_dir() and d.name not in keep:
+            shutil.rmtree(d, ignore_errors=True)
