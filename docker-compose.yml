@@ -91,17 +91,17 @@ x-casaos:
   architectures:
     - amd64
     - arm64
-  main: buddy-backup
-  author: Lars
-  developer: Lars
+  main: zima-buddy
+  author: Fjutcha
+  developer: Fjutcha
   category: Backup
   port_map: "8742"
   scheme: http
   index: /
   icon: https://raw.githubusercontent.com/Fjutcha/zimabuddy/main/app/static/icon.png
   title:
-    en_us: Buddy Backup
-    de_de: Buddy Backup
+    en_us: Zima Buddy
+    de_de: Zima Buddy 
   tagline:
     en_us: Encrypted backups to a friend's NAS – no port forwarding
     de_de: Verschlüsselte Backups auf das NAS eines Freundes – ohne Portfreigabe
